@@ -71,6 +71,12 @@ dotnet user-secrets clear --project src/XAgent.Worker
 dotnet user-secrets clear --project src/XAgent.Api
 ```
 
+И удали сохранённый на компьютере вход в GitHub:
+
+```powershell
+cmdkey /delete:git:https://github.com
+```
+
 ## Настройки
 
 | Ключ | По умолчанию | Где |
@@ -100,4 +106,4 @@ x-agent/
 
 ## Git
 
-Локальный репозиторий, ветка `main`. Коммиты мелкие, одно логическое изменение на коммит, сообщения в стиле conventional commits (`feat:`, `fix:`, `docs:`, `build:`, `chore:`, `test:`).
+Ветка `main`, удалённый репозиторий: личный приватный GitHub разработчика, push делает он сам. Подпись коммитов задана только для этого репозитория (`git config --local`), глобальную настройку машины не трогаем. Коммиты мелкие, одно логическое изменение на коммит, сообщения в стиле conventional commits (`feat:`, `fix:`, `docs:`, `build:`, `chore:`, `test:`).
