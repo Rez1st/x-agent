@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/XAgent.Agents/XAgent.Agents.csproj" />
+    <Project Path="src/XAgent.Api/XAgent.Api.csproj" />
+    <Project Path="src/XAgent.Core/XAgent.Core.csproj" />
+    <Project Path="src/XAgent.Infrastructure/XAgent.Infrastructure.csproj" />
+    <Project Path="src/XAgent.Worker/XAgent.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/XAgent.Core.Tests/XAgent.Core.Tests.csproj" />
+  </Folder>
+</Solution>
