@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\XAgent.Core\XAgent.Core.csproj" />
+    <ProjectReference Include="..\XAgent.Infrastructure\XAgent.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
