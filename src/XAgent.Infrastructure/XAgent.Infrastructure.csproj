@@ -2,4 +2,8 @@
   <ItemGroup>
     <ProjectReference Include="..\XAgent.Core\XAgent.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.16" />
+  </ItemGroup>
 </Project>
