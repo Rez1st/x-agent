@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <UserSecretsId>dotnet-XAgent.Worker-a1e2c0fd-1eb8-47e7-b472-690bf9bdbf6e</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\XAgent.Agents\XAgent.Agents.csproj" />
+    <ProjectReference Include="..\XAgent.Infrastructure\XAgent.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>
