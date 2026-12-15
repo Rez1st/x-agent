@@ -79,6 +79,9 @@ namespace XAgent.Infrastructure.Persistence.Migrations
                     b.Property<string>("PostUrl")
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("PublishedAt")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("PublishedText")
                         .HasColumnType("TEXT");
 

@@ -57,6 +57,7 @@ public sealed class StorageTests : IDisposable
         Assert.Equal(post.PublishedText, loaded.PublishedText);
         Assert.Equal(new Uri(Url), loaded.PostUrl);
         Assert.Null(loaded.RejectionReason);
+        Assert.Equal(post.PublishedAt!.Value.UtcTicks, loaded.PublishedAt!.Value.UtcTicks);
         Assert.Equal(post.CreatedAt.UtcTicks, loaded.CreatedAt.UtcTicks);
         Assert.Equal(post.UpdatedAt.UtcTicks, loaded.UpdatedAt.UtcTicks);
     }
@@ -75,6 +76,7 @@ public sealed class StorageTests : IDisposable
         Assert.Equal(PostStatus.RejectedByCritic, loaded.Status);
         Assert.Equal("звучит как ИИ (M-001)", loaded.RejectionReason);
         Assert.False(loaded.IsPromo);
+        Assert.Null(loaded.PublishedAt);
     }
 
     [Fact]
