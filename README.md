@@ -115,6 +115,8 @@ dotnet ef migrations add <ИмяМиграции> --project src/XAgent.Infrastru
 | `Storage:ConnectionString` | `Data Source=data/local/xagent.db` | appsettings.json (SQLite, путь от корня репозитория) |
 | `Orchestrator:TickInterval` | `00:01:00` | appsettings.json Worker (от 5 секунд до 1 часа) |
 | `Orchestrator:MaxStepsPerTick` | `5` | appsettings.json Worker (от 1 до 100; предохранитель расходов) |
+| `Orchestrator:RetryBaseDelay` | `00:05:00` | appsettings.json Worker (от 1 минуты до 1 часа; пауза после первой неудачи шага) |
+| `Orchestrator:RetryMaxDelay` | `06:00:00` | appsettings.json Worker (до 24 часов и не меньше `RetryBaseDelay`; потолок паузы) |
 
 Настройки валидируются при старте приложения (`ValidateOnStart`): с неверным значением приложение не запустится и скажет, что не так.
 
