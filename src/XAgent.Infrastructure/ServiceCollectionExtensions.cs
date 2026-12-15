@@ -1,6 +1,9 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using XAgent.Infrastructure.Options;
+using XAgent.Infrastructure.Persistence;
 
 namespace XAgent.Infrastructure;
 
@@ -19,5 +22,28 @@ public static class ServiceCollectionExtensions
             .ValidateOnStart();
 
         return services;
+    }
+
+    public static IServiceCollection AddXAgentStorage(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<StorageOptions>()
+            .Bind(configuration.GetSection(StorageOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
+        services.AddDbContext<XAgentDbContext>((provider, options) =>
+        {
+            var storage = provider.GetRequiredService<IOptions<StorageOptions>>().Value;
+            options.UseSqlite(SqliteStorage.EnsureFolder(storage.ConnectionString));
+        });
+
+        return services;
+    }
+
+    public static async Task MigrateXAgentDatabaseAsync(this IServiceProvider services, CancellationToken cancellationToken = default)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<XAgentDbContext>();
+        await db.Database.MigrateAsync(cancellationToken);
     }
 }
