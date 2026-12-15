@@ -4,7 +4,12 @@ using XAgent.Worker;
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddXAgentOptions(builder.Configuration);
 builder.Services.AddXAgentStorage(builder.Configuration);
-builder.Services.AddHostedService<Worker>();
+builder.Services.AddOptions<OrchestratorOptions>()
+    .Bind(builder.Configuration.GetSection(OrchestratorOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddHostedService<OrchestratorLoop>();
 
 var host = builder.Build();
 

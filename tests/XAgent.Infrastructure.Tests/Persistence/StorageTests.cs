@@ -137,6 +137,25 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public void Active_posts_skip_finished_ones()
+    {
+        var idea = Post.CreateIdea("идея", _time);
+        var reviewed = Post.CreateIdea("проверен", _time);
+        reviewed.WriteDraft("текст", "гипотеза", isPromo: false, _time);
+        reviewed.MarkReviewed(_time);
+        var rejected = Post.CreateIdea("отклонён", _time);
+        rejected.WriteDraft("текст", "гипотеза", isPromo: false, _time);
+        rejected.RejectByCritic("причина", _time);
+        Save(idea, reviewed, rejected);
+
+        using var db = NewContext();
+        var active = db.ActivePosts().Select(p => p.Topic).OrderBy(t => t).ToList();
+
+        Assert.Equal(["идея", "проверен"], active);
+        Assert.Empty(db.ChangeTracker.Entries());
+    }
+
+    [Fact]
     public void Agent_round_trips_all_fields()
     {
         var scout = AgentDefinition.Create(AgentKind.Scout, "Разведчик", "темы перевода", TimeSpan.FromMinutes(30), null, _time);

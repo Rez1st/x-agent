@@ -1,0 +1,86 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using XAgent.Core.Orchestration;
+using XAgent.Infrastructure.Persistence;
+
+namespace XAgent.Worker;
+
+public sealed partial class OrchestratorLoop(
+    IServiceScopeFactory scopes,
+    IOptions<OrchestratorOptions> options,
+    TimeProvider time,
+    ILogger<OrchestratorLoop> logger) : BackgroundService
+{
+    private string? _lastSummary;
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var interval = options.Value.TickInterval;
+        LogStarted(logger, interval);
+        using var timer = new PeriodicTimer(interval, time);
+        try
+        {
+            do
+            {
+                await TickSafelyAsync(stoppingToken);
+            }
+            while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task TickSafelyAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await TickAsync(stoppingToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+        {
+            LogTickFailed(logger, exception);
+        }
+    }
+
+    private async Task TickAsync(CancellationToken stoppingToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<XAgentDbContext>();
+        var posts = await db.ActivePosts().ToListAsync(stoppingToken);
+        var plan = TickPlan.Build(posts, time.GetUtcNow());
+
+        // Log only changes, so a waiting queue does not repeat every minute.
+        var summary = plan.Describe();
+        if (summary == _lastSummary)
+        {
+            LogUnchanged(logger, summary);
+            return;
+        }
+
+        _lastSummary = summary;
+        if (plan.IsIdle)
+        {
+            LogIdle(logger);
+        }
+        else
+        {
+            LogPlan(logger, summary);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Orchestrator started, tick every {Interval}")]
+    private static partial void LogStarted(ILogger logger, TimeSpan interval);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Orchestrator: {Summary}")]
+    private static partial void LogPlan(ILogger logger, string summary);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Orchestrator: nothing to do")]
+    private static partial void LogIdle(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Orchestrator: unchanged, {Summary}")]
+    private static partial void LogUnchanged(ILogger logger, string summary);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Orchestrator tick failed; next tick will retry")]
+    private static partial void LogTickFailed(ILogger logger, Exception exception);
+}
