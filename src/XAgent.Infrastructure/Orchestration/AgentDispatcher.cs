@@ -16,6 +16,8 @@ public sealed partial class AgentDispatcher(
     INotifier notifier,
     ILogger<AgentDispatcher> logger)
 {
+    // The limit counts only steps where an agent actually ran: a disabled or missing agent
+    // must not use up the tick and starve the steps behind it.
     public async Task<IReadOnlyList<StepResult>> RunAsync(
         IEnumerable<DueStep> steps,
         int maxSteps,
@@ -25,9 +27,20 @@ public sealed partial class AgentDispatcher(
         ArgumentOutOfRangeException.ThrowIfLessThan(maxSteps, 1);
 
         var results = new List<StepResult>();
-        foreach (var step in steps.Take(maxSteps))
+        var runs = 0;
+        foreach (var step in steps)
         {
-            results.Add(await RunStepAsync(step, cancellationToken));
+            if (runs == maxSteps)
+            {
+                break;
+            }
+
+            var result = await RunStepAsync(step, cancellationToken);
+            results.Add(result);
+            if (result.AgentRan)
+            {
+                runs++;
+            }
         }
 
         return results;

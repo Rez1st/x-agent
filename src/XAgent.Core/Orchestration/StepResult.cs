@@ -12,6 +12,9 @@ public enum StepOutcome
 
 public sealed record StepResult(DueStep Step, StepOutcome Outcome, string? Error = null)
 {
+    // Only these mean the agent was actually called (and, with real agents, spent tokens).
+    public bool AgentRan => Outcome is StepOutcome.Done or StepOutcome.NoProgress or StepOutcome.Failed;
+
     public static string Describe(IReadOnlyCollection<StepResult> results)
     {
         ArgumentNullException.ThrowIfNull(results);

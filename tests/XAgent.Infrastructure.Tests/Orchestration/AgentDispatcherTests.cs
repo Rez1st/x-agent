@@ -197,6 +197,32 @@ public sealed class AgentDispatcherTests : IDisposable
     }
 
     [Fact]
+    public async Task Skipped_steps_do_not_use_up_the_step_limit()
+    {
+        AddAgent(AgentKind.Writer, Draft);
+        AddDefinition(AgentKind.Writer, "Автор", enabled: false);
+        var critic = AddAgent(AgentKind.Critic, (_, post) => post.MarkReviewed(_time));
+        AddDefinition(AgentKind.Critic, "Критик", enabled: true);
+        AddDefinition(AgentKind.Stats, "Статистик", enabled: true);
+        var steps = new List<DueStep>
+        {
+            new(SavedIdea().Id, AgentKind.Writer),
+            new(SavedIdea().Id, AgentKind.Writer),
+            new(SavedDraft().Id, AgentKind.Stats),
+        };
+        var draft = SavedDraft();
+        steps.Add(new DueStep(draft.Id, AgentKind.Critic));
+
+        var results = await Dispatcher().RunAsync(steps, maxSteps: 1, CancellationToken.None);
+
+        Assert.Equal(
+            [StepOutcome.NoEnabledAgent, StepOutcome.NoEnabledAgent, StepOutcome.NotImplemented, StepOutcome.Done],
+            results.Select(result => result.Outcome));
+        Assert.Equal(1, critic.Calls);
+        Assert.Equal(PostStatus.Reviewed, Load(draft.Id).Status);
+    }
+
+    [Fact]
     public async Task Done_run_is_journaled_with_the_post_move()
     {
         AddAgent(AgentKind.Writer, Draft);
