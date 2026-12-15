@@ -129,7 +129,8 @@ x-agent/
   src/XAgent.Infrastructure     настройки, хранилище, Claude, метрики X → Core
   src/XAgent.Worker             оркестратор (фоновый сервис)           → Agents, Infrastructure
   src/XAgent.Api                API для фронта                          → Core, Infrastructure
-  tests/XAgent.Core.Tests       тесты (xUnit)                           → Core
+  tests/XAgent.Core.Tests       тесты домена (xUnit)                    → Core
+  tests/XAgent.Infrastructure.Tests  тесты хранилища (SQLite в памяти) → Infrastructure
 ```
 
 ## Git
