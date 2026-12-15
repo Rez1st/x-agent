@@ -27,7 +27,7 @@ dotnet build XAgent.slnx
 dotnet test XAgent.slnx
 ```
 
-Запуск оркестратора (пока пустой фоновый цикл):
+Запуск оркестратора (пока пустой фоновый цикл; в Development он сам создаёт и обновляет базу, см. «База данных»):
 
 ```powershell
 dotnet run --project src/XAgent.Worker
@@ -77,6 +77,32 @@ dotnet user-secrets clear --project src/XAgent.Api
 cmdkey /delete:git:https://github.com
 ```
 
+## База данных
+
+Локально посты и агенты хранятся в SQLite, в файле `data/local/xagent.db` в корне репозитория. Папка в `.gitignore`, в git база не попадает.
+Относительный путь из `Storage:ConnectionString` считается от корня репозитория (папки с `XAgent.slnx`), поэтому Worker, Api и `dotnet ef` работают с одним файлом, откуда бы их ни запустили.
+
+Создать или обновить базу: просто запусти Worker в Development (так по умолчанию при `dotnet run`), он применит миграции сам.
+Вручную то же самое делает локальный `dotnet-ef` из `dotnet-tools.json`:
+
+```powershell
+dotnet tool restore
+```
+
+```powershell
+dotnet ef database update --project src/XAgent.Infrastructure
+```
+
+Новая миграция после изменения модели:
+
+```powershell
+dotnet ef migrations add <ИмяМиграции> --project src/XAgent.Infrastructure --output-dir Persistence/Migrations
+```
+
+Начать с чистой базы: останови Worker и Api и удали папку `data/local` целиком (вместе с файлами `xagent.db-wal` и `xagent.db-shm`). При следующем запуске Worker создаст базу заново.
+
+В Azure (E10) миграции будут отдельным шагом деплоя, а не автоматическими при старте.
+
 ## Настройки
 
 | Ключ | По умолчанию | Где |
@@ -86,6 +112,7 @@ cmdkey /delete:git:https://github.com
 | `Claude:ApiKey` | нет | только user-secrets / Key Vault |
 | `XMetrics:Source` | `Csv` | appsettings.json (`Csv` или `Api`) |
 | `XMetrics:CsvFolder` | `data/local/x-metrics` | appsettings.json (папка в `.gitignore`) |
+| `Storage:ConnectionString` | `Data Source=data/local/xagent.db` | appsettings.json (SQLite, путь от корня репозитория) |
 
 Настройки валидируются при старте приложения (`ValidateOnStart`): с неверным значением приложение не запустится и скажет, что не так.
 
@@ -95,6 +122,7 @@ cmdkey /delete:git:https://github.com
 x-agent/
   XAgent.slnx                   solution
   global.json                   версия SDK
+  dotnet-tools.json             локальные инструменты (dotnet-ef 10)
   Directory.Build.props         общие настройки сборки (net10.0, Nullable, ImplicitUsings)
   src/XAgent.Core               домен: посты, статусы, определения агентов, интерфейсы
   src/XAgent.Agents             реализации агентов                     → Core
