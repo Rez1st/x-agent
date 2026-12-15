@@ -19,7 +19,8 @@ public sealed class AgentEventConfiguration : IEntityTypeConfiguration<AgentEven
         builder.Property(record => record.FromStatus).HasConversion<string>().HasMaxLength(32);
         builder.Property(record => record.ToStatus).HasConversion<string>().HasMaxLength(32);
         builder.Property(record => record.Detail).HasMaxLength(AgentEvent.MaxDetailLength);
-        builder.HasIndex(record => new { record.AgentId, record.OccurredAt });
+        // Id breaks ties in "latest run" queries, so they read one index entry instead of sorting.
+        builder.HasIndex(record => new { record.AgentId, record.OccurredAt, record.Id });
         builder.HasIndex(record => record.OccurredAt);
         builder.HasIndex(record => record.PostId);
     }

@@ -25,14 +25,23 @@ public sealed record AgentCard(
 
 public static class AgentOfficeQueries
 {
-    // Three queries whatever the number of agents: definitions, running marks, latest run of each agent.
+    // Four small queries whatever the size of the journal: definitions, running marks, the id of each
+    // agent's latest run (one index seek per agent) and those runs. The Api answers this every few seconds.
     public static async Task<IReadOnlyList<AgentCard>> AgentCardsAsync(this XAgentDbContext db, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var agents = await db.Agents.AsNoTracking().ToListAsync(cancellationToken);
         var activities = await db.AgentActivities.AsNoTracking().ToDictionaryAsync(activity => activity.AgentId, cancellationToken);
+        var lastRunIds = await db.Agents.AsNoTracking()
+            .Select(agent => db.AgentEvents
+                .Where(record => record.AgentId == agent.Id)
+                .OrderByDescending(record => record.OccurredAt)
+                .ThenByDescending(record => record.Id)
+                .Select(record => (Guid?)record.Id)
+                .FirstOrDefault())
+            .ToListAsync(cancellationToken);
+        var ranIds = lastRunIds.OfType<Guid>().ToList();
         var lastRuns = await db.AgentEvents.AsNoTracking()
-            .GroupBy(record => record.AgentId)
-            .Select(group => group.OrderByDescending(record => record.OccurredAt).ThenByDescending(record => record.Id).First())
+            .Where(record => ranIds.Contains(record.Id))
             .ToDictionaryAsync(record => record.AgentId, cancellationToken);
 
         return agents

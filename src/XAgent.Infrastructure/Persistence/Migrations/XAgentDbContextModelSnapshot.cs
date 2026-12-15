@@ -128,7 +128,7 @@ namespace XAgent.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("PostId");
 
-                    b.HasIndex("AgentId", "OccurredAt");
+                    b.HasIndex("AgentId", "OccurredAt", "Id");
 
                     b.ToTable("AgentEvents", (string)null);
                 });
