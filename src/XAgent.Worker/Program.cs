@@ -7,6 +7,9 @@ builder.Services.AddXAgentStorage(builder.Configuration);
 builder.Services.AddOptions<OrchestratorOptions>()
     .Bind(builder.Configuration.GetSection(OrchestratorOptions.SectionName))
     .ValidateDataAnnotations()
+    .Validate(
+        orchestrator => orchestrator.RetryMaxDelay >= orchestrator.RetryBaseDelay,
+        "Orchestrator:RetryMaxDelay must not be shorter than Orchestrator:RetryBaseDelay.")
     .ValidateOnStart();
 builder.Services.AddXAgentOrchestration();
 builder.Services.AddHostedService<OrchestratorLoop>();

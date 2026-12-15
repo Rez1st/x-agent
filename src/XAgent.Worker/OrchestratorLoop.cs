@@ -53,9 +53,12 @@ public sealed partial class OrchestratorLoop(
         {
             var db = scope.ServiceProvider.GetRequiredService<XAgentDbContext>();
             var now = time.GetUtcNow();
+            var retries = new RetryPolicy(options.Value.RetryBaseDelay, options.Value.RetryMaxDelay);
             var posts = await db.ActivePosts().ToListAsync(stoppingToken);
-            plan = TickPlan.Build(posts, now);
-            scheduled = await db.DueScheduledStepsAsync(now, stoppingToken);
+            var built = TickPlan.Build(posts, now);
+            var histories = await db.RunHistoriesAsync(built.Due.Select(step => step.PostId!.Value).ToList(), stoppingToken);
+            plan = built.WithRetries(histories, retries, now);
+            scheduled = await db.DueScheduledStepsAsync(now, retries, stoppingToken);
         }
 
         // Post steps go first: finishing posts matters more than finding new ideas.

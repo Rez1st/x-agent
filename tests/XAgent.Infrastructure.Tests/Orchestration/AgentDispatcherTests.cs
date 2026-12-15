@@ -488,12 +488,90 @@ public sealed class AgentDispatcherTests : IDisposable
         Assert.Equal("Scout «Разведчик» упал: RSS недоступен", notification.Text);
     }
 
+    [Fact]
+    public async Task Run_histories_count_failures_per_post()
+    {
+        Post? failing = null;
+        AddAgent(AgentKind.Writer, (_, post) =>
+        {
+            if (post.Id == failing!.Id)
+            {
+                throw new InvalidOperationException("Claude недоступен");
+            }
+        });
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        failing = SavedIdea();
+        var idle = SavedIdea();
+        var untouched = SavedIdea();
+        var start = _time.Now;
+
+        await Dispatcher().RunAsync([new DueStep(failing.Id, AgentKind.Writer), new DueStep(idle.Id, AgentKind.Writer)], 5, CancellationToken.None);
+        _time.Advance(TimeSpan.FromMinutes(5));
+        await Dispatcher().RunStepAsync(new DueStep(failing.Id, AgentKind.Writer), CancellationToken.None);
+
+        using var db = NewContext();
+        var histories = await db.RunHistoriesAsync([failing.Id, idle.Id, untouched.Id], CancellationToken.None);
+
+        Assert.Equal(new RunHistory(_time.Now, 2), histories[failing.Id]);
+        Assert.Equal(new RunHistory(start, 1), histories[idle.Id]);
+        Assert.False(histories.ContainsKey(untouched.Id));
+    }
+
+    [Fact]
+    public async Task Success_resets_the_post_history()
+    {
+        var fail = true;
+        AddAgent(AgentKind.Writer, (_, post) =>
+        {
+            if (fail)
+            {
+                throw new InvalidOperationException("Claude недоступен");
+            }
+
+            Draft(null!, post);
+        });
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+
+        await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
+        _time.Advance(TimeSpan.FromMinutes(5));
+        fail = false;
+        await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
+
+        using var db = NewContext();
+        var histories = await db.RunHistoriesAsync([idea.Id], CancellationToken.None);
+
+        Assert.Equal(new RunHistory(_time.Now, 0), histories[idea.Id]);
+    }
+
+    [Fact]
+    public async Task Failing_scout_waits_for_its_retry_pause()
+    {
+        AddScout((_, _) => throw new HttpRequestException("RSS недоступен"));
+        var definition = AddDefinition(AgentKind.Scout, "Разведчик", enabled: true, runEvery: TimeSpan.FromMinutes(1));
+        for (var run = 0; run < 3; run++)
+        {
+            await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+            _time.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        // Last run was 1 minute ago; 3 failures in a row mean a 20-minute pause.
+        _time.Advance(TimeSpan.FromMinutes(18));
+        var beforePause = await DueScheduled();
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var afterPause = await DueScheduled();
+
+        Assert.Equal(3, Events().Count);
+        Assert.Empty(beforePause);
+        Assert.Equal([ScoutStep(definition)], afterPause);
+    }
+
     private static DueStep ScoutStep(AgentDefinition definition) => new(null, AgentKind.Scout, definition.Id);
 
     private async Task<IReadOnlyList<DueStep>> DueScheduled()
     {
         using var db = NewContext();
-        return await db.DueScheduledStepsAsync(_time.Now, CancellationToken.None);
+        return await db.DueScheduledStepsAsync(_time.Now, RetryPolicy.Default, CancellationToken.None);
     }
 
     private FakeScout AddScout(Func<AgentDefinition, TimeProvider, IReadOnlyList<Post>> run)
@@ -525,9 +603,9 @@ public sealed class AgentDispatcherTests : IDisposable
         return agent;
     }
 
-    private AgentDefinition AddDefinition(AgentKind kind, string name, bool enabled)
+    private AgentDefinition AddDefinition(AgentKind kind, string name, bool enabled, TimeSpan? runEvery = null)
     {
-        var definition = AgentDefinition.Create(kind, name, $"промпт {name}", TimeSpan.FromHours(1), null, _time);
+        var definition = AgentDefinition.Create(kind, name, $"промпт {name}", runEvery ?? TimeSpan.FromHours(1), null, _time);
         if (enabled)
         {
             definition.Enable(_time);

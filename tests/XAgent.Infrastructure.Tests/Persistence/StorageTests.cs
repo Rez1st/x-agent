@@ -231,6 +231,28 @@ public sealed class StorageTests : IDisposable
         Assert.Equal("Writer/Done/Idea/Draft", raw);
     }
 
+    [Fact]
+    public void Active_posts_come_longest_waiting_first()
+    {
+        var older = Post.CreateIdea("старая", _time);
+        _time.Advance();
+        var newer = Post.CreateIdea("новая", _time);
+        _time.Advance();
+        var moved = Post.CreateIdea("сдвинута", _time);
+        Save(older, newer, moved);
+        _time.Advance();
+        using (var db = NewContext())
+        {
+            db.Posts.Single(post => post.Id == older.Id).WriteDraft("текст", "гипотеза", isPromo: false, _time);
+            db.SaveChanges();
+        }
+
+        using var read = NewContext();
+        var order = read.ActivePosts().Select(post => post.Topic).ToList();
+
+        Assert.Equal(["новая", "сдвинута", "старая"], order);
+    }
+
     private XAgentDbContext NewContext() =>
         new(new DbContextOptionsBuilder<XAgentDbContext>().UseSqlite(_connection).Options);
 
