@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using XAgent.Infrastructure.Options;
+using XAgent.Infrastructure.Orchestration;
 using XAgent.Infrastructure.Persistence;
 
 namespace XAgent.Infrastructure;
@@ -37,6 +39,13 @@ public static class ServiceCollectionExtensions
             options.UseSqlite(SqliteStorage.Prepare(storage.ConnectionString));
         });
 
+        return services;
+    }
+
+    public static IServiceCollection AddXAgentOrchestration(this IServiceCollection services)
+    {
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<AgentDispatcher>();
         return services;
     }
 
