@@ -39,6 +39,14 @@ dotnet run --project src/XAgent.Worker
 dotnet run --project src/XAgent.Api
 ```
 
+## Открыть в Visual Studio
+
+Нужна **Visual Studio 2026** (MSBuild 18+). Visual Studio 2022 не загрузит проекты: SDK .NET 10 из `global.json` требует MSBuild 18, и все проекты будут «unloaded».
+
+1. Открыть `XAgent.slnx` в Visual Studio 2026.
+2. Запуск оркестратора: `XAgent.Worker` → Set as Startup Project → F5 (профиль уже задаёт `DOTNET_ENVIRONMENT=Development`, миграции применятся сами).
+3. Тесты: Test → Test Explorer.
+
 ## Секреты
 
 Секреты **никогда** не лежат в репозитории, в `appsettings*.json`, в логах и в чатах.
