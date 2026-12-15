@@ -25,7 +25,14 @@ test('working agent shows time and post', () => {
   expect(screen.getByText('Работает 3 мин · пост 84996720…')).toBeDefined()
 })
 
-test('card shows name, kind and last action', () => {
+test('kind is shown when the name differs from it', () => {
+  render(<AgentComputer agent={agent({ name: 'Автор про .NET' })} now={now} />)
+
+  expect(screen.getByRole('heading', { name: 'Автор про .NET' })).toBeDefined()
+  expect(screen.getByText('Автор', { selector: '.computer-kind' })).toBeDefined()
+})
+
+test('card shows name and last action without repeating the kind', () => {
   const card = agent({
     state: 'Error',
     lastRun: { at: minutesAgo(5), outcome: 'Failed', postId: null, fromStatus: 'Idea', toStatus: null, detail: 'Claude недоступен' },
@@ -34,6 +41,6 @@ test('card shows name, kind and last action', () => {
   render(<AgentComputer agent={card} now={now} />)
 
   expect(screen.getByRole('heading', { name: 'Автор' })).toBeDefined()
-  expect(screen.getByText('Автор', { selector: '.computer-kind' })).toBeDefined()
+  expect(screen.queryByText('Автор', { selector: '.computer-kind' })).toBeNull()
   expect(screen.getByText('Сбой: Claude недоступен · 5 мин назад')).toBeDefined()
 })

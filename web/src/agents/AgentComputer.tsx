@@ -9,6 +9,7 @@ interface Props {
 // The screen only decorates; the state is always written out in words as well.
 export function AgentComputer({ agent, now }: Props) {
   const state = agent.state === 'Working' ? workingText(agent, now) : stateLabels[agent.state]
+  const kind = kindLabels[agent.kind]
 
   return (
     <article className={`computer ${agent.state.toLowerCase()}`} aria-label={`${agent.name}: ${stateLabels[agent.state]}`}>
@@ -27,7 +28,7 @@ export function AgentComputer({ agent, now }: Props) {
       </div>
       <div className="stand" aria-hidden="true" />
       <h2 className="computer-name">{agent.name}</h2>
-      <p className="computer-kind">{kindLabels[agent.kind]}</p>
+      {kind !== agent.name && <p className="computer-kind">{kind}</p>}
       <p className="computer-state">{state}</p>
       <p className="computer-last">{lastActionText(agent.lastRun, now)}</p>
     </article>
