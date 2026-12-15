@@ -47,6 +47,34 @@ dotnet run --project src/XAgent.Api
 2. Запуск оркестратора: `XAgent.Worker` → Set as Startup Project → F5 (профиль уже задаёт `DOTNET_ENVIRONMENT=Development`, миграции применятся сами).
 3. Тесты: Test → Test Explorer.
 
+## Фронт
+
+Фронт «офис агентов» лежит в `web/`: Vite + React + TypeScript, нужен Node 26 (см. «Требования»).
+
+Первый раз и после изменения `package-lock.json` поставить пакеты ровно по lock-файлу:
+
+```powershell
+cd web
+npm ci
+```
+
+Запуск в режиме разработки: в одном терминале Api, в другом фронт.
+
+```powershell
+dotnet run --project src/XAgent.Api --launch-profile http
+```
+
+```powershell
+cd web
+npm run dev
+```
+
+Открыть http://localhost:5173. Vite проксирует `/health` и `/api` на Api (`http://localhost:5192`), поэтому CORS не нужен. Вверху страницы видно «Api: работает» или «Api: недоступен», индикатор перепроверяет Api каждые 10 секунд.
+
+Проверки: `npm run lint` (oxlint) и `npm run build` (TypeScript + сборка в `web/dist`).
+
+Пакеты ставятся без установочных скриптов (`web/.npmrc`: `ignore-scripts=true`), новые зависимости записываются точной версией (`save-exact=true`).
+
 ## Секреты
 
 Секреты **никогда** не лежат в репозитории, в `appsettings*.json`, в логах и в чатах.
@@ -143,6 +171,7 @@ x-agent/
   src/XAgent.Api                API для фронта                          → Core, Infrastructure
   tests/XAgent.Core.Tests       тесты домена (xUnit)                    → Core
   tests/XAgent.Infrastructure.Tests  тесты хранилища (SQLite в памяти) → Infrastructure
+  web/                          фронт «офис агентов»: Vite + React + TypeScript
 ```
 
 ## Git

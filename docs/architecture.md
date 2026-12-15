@@ -111,8 +111,10 @@ XAgent.Agents          реализации агентов                      
 XAgent.Infrastructure  реализации интерфейсов: хранилище, Claude, метрики X, уведомления → Core
 XAgent.Worker          хост оркестратора                          → Agents, Infrastructure
 XAgent.Api             API для фронта (позже SignalR)              → Core, Infrastructure
-web/                   React (с эпика E3)
+web/                   фронт: Vite + React + TypeScript, ходит только в XAgent.Api
 ```
+
+Фронт обращается к Api по относительным путям (`/health`, `/api/...`). В разработке их проксирует dev-сервер Vite на `http://localhost:5192`, поэтому CORS не нужен; API для фронта живёт под префиксом `/api` (его же ждёт Azure Static Web Apps в E10).
 
 ## Заменяемые зависимости
 
