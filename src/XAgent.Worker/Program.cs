@@ -11,7 +11,7 @@ builder.Services.AddOptions<OrchestratorOptions>()
         orchestrator => orchestrator.RetryMaxDelay >= orchestrator.RetryBaseDelay,
         "Orchestrator:RetryMaxDelay must not be shorter than Orchestrator:RetryBaseDelay.")
     .ValidateOnStart();
-builder.Services.AddXAgentOrchestration();
+builder.Services.AddXAgentOrchestration(builder.Configuration);
 builder.Services.AddHostedService<OrchestratorLoop>();
 
 var host = builder.Build();

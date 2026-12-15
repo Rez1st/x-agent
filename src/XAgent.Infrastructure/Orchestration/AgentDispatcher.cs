@@ -1,11 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using XAgent.Core.Agents;
 using XAgent.Core.Events;
 using XAgent.Core.Notifications;
 using XAgent.Core.Orchestration;
 using XAgent.Core.Posts;
+using XAgent.Infrastructure.Options;
 using XAgent.Infrastructure.Persistence;
 
 namespace XAgent.Infrastructure.Orchestration;
@@ -14,6 +16,7 @@ public sealed partial class AgentDispatcher(
     IServiceScopeFactory scopes,
     TimeProvider time,
     INotifier notifier,
+    IOptions<AgentRunOptions> options,
     ILogger<AgentDispatcher> logger)
 {
     // The limit counts only steps where an agent actually ran: a disabled or missing agent
@@ -116,9 +119,10 @@ public sealed partial class AgentDispatcher(
         CancellationToken cancellationToken)
     {
         var before = post.Status;
+        using var run = StartRun(cancellationToken);
         try
         {
-            await agent.RunAsync(definition, post, cancellationToken);
+            await agent.RunAsync(definition, post, run.Token);
             if (post.Status == before)
             {
                 LogNoProgress(logger, definition.Name, post.Id, before);
@@ -128,7 +132,9 @@ public sealed partial class AgentDispatcher(
 
             var record = AgentEvent.Record(definition, StepOutcome.Done, time, post.Id, before, post.Status);
             db.AgentEvents.Add(record);
-            await db.SaveChangesAsync(cancellationToken);
+
+            // The agent's work is done (and paid for); a shutdown starting now must not throw it away.
+            await db.SaveChangesAsync(CancellationToken.None);
             LogDone(logger, definition.Name, post.Id, before, post.Status);
             await NotifyAsync(record, previousOutcome: null, cancellationToken);
             return new StepResult(step, StepOutcome.Done);
@@ -141,9 +147,10 @@ public sealed partial class AgentDispatcher(
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            LogFailed(logger, definition.Name, exception);
-            await JournalOnlyAsync(db, AgentEvent.Record(definition, StepOutcome.Failed, time, post.Id, before, detail: exception.Message), cancellationToken);
-            return new StepResult(step, StepOutcome.Failed, exception.Message);
+            var error = FailureText(exception, run);
+            LogFailed(logger, definition.Name, error, exception);
+            await JournalOnlyAsync(db, AgentEvent.Record(definition, StepOutcome.Failed, time, post.Id, before, detail: error), cancellationToken);
+            return new StepResult(step, StepOutcome.Failed, error);
         }
     }
 
@@ -194,9 +201,10 @@ public sealed partial class AgentDispatcher(
         XAgentDbContext db,
         CancellationToken cancellationToken)
     {
+        using var run = StartRun(cancellationToken);
         try
         {
-            var ideas = await agent.RunAsync(definition, cancellationToken);
+            var ideas = await agent.RunAsync(definition, run.Token);
             if (ideas.Any(idea => idea.Status != PostStatus.Idea))
             {
                 throw new InvalidOperationException($"{definition.Name} returned posts that are not new ideas.");
@@ -206,18 +214,32 @@ public sealed partial class AgentDispatcher(
             db.Posts.AddRange(ideas);
             var record = AgentEvent.Record(definition, StepOutcome.Done, time, detail: detail);
             db.AgentEvents.Add(record);
-            await db.SaveChangesAsync(cancellationToken);
+            await db.SaveChangesAsync(CancellationToken.None);
             LogScheduledDone(logger, definition.Name, detail);
             await NotifyAsync(record, previousOutcome: null, cancellationToken);
             return new StepResult(step, StepOutcome.Done);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            LogFailed(logger, definition.Name, exception);
-            await JournalOnlyAsync(db, AgentEvent.Record(definition, StepOutcome.Failed, time, detail: exception.Message), cancellationToken);
-            return new StepResult(step, StepOutcome.Failed, exception.Message);
+            var error = FailureText(exception, run);
+            LogFailed(logger, definition.Name, error, exception);
+            await JournalOnlyAsync(db, AgentEvent.Record(definition, StepOutcome.Failed, time, detail: error), cancellationToken);
+            return new StepResult(step, StepOutcome.Failed, error);
         }
     }
+
+    // Cancelled on shutdown or when the step runs longer than Orchestrator:StepTimeout.
+    private CancellationTokenSource StartRun(CancellationToken cancellationToken)
+    {
+        var run = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        run.CancelAfter(options.Value.StepTimeout);
+        return run;
+    }
+
+    private string FailureText(Exception exception, CancellationTokenSource run) =>
+        exception is OperationCanceledException && run.IsCancellationRequested
+            ? $"Timed out after {options.Value.StepTimeout}"
+            : exception.Message;
 
     // Saved on its own before the run, so the Api can show the agent as working while it runs.
     private async Task<bool> TryMarkRunningAsync(XAgentDbContext db, AgentDefinition definition, Guid? postId, CancellationToken cancellationToken)
@@ -304,8 +326,8 @@ public sealed partial class AgentDispatcher(
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Agent} lost the race for post {PostId}: it changed meanwhile, nothing saved")]
     private static partial void LogConflict(ILogger logger, string agent, Guid postId);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "{Agent} failed; its changes were dropped")]
-    private static partial void LogFailed(ILogger logger, string agent, Exception exception);
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Agent} failed ({Error}); its changes were dropped")]
+    private static partial void LogFailed(ILogger logger, string agent, string error, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Could not journal the run of {Agent}")]
     private static partial void LogJournalFailed(ILogger logger, string agent, Exception exception);

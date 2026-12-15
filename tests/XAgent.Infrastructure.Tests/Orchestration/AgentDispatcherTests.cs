@@ -6,6 +6,7 @@ using XAgent.Core.Events;
 using XAgent.Core.Notifications;
 using XAgent.Core.Orchestration;
 using XAgent.Core.Posts;
+using XAgent.Infrastructure.Options;
 using XAgent.Infrastructure.Orchestration;
 using XAgent.Infrastructure.Persistence;
 
@@ -20,6 +21,7 @@ public sealed class AgentDispatcherTests : IDisposable
     private readonly List<IPostAgent> _agents = [];
     private readonly List<IScheduledAgent> _scheduled = [];
     private readonly FakeNotifier _notifier = new();
+    private TimeSpan _stepTimeout = TimeSpan.FromMinutes(15);
 
     public AgentDispatcherTests()
     {
@@ -696,6 +698,59 @@ public sealed class AgentDispatcherTests : IDisposable
         Assert.Empty(Activities());
     }
 
+    [Fact]
+    public async Task Hung_agent_times_out_and_the_run_is_journaled_as_failed()
+    {
+        _stepTimeout = TimeSpan.FromMilliseconds(100);
+        _agents.Add(new HangingAgent(AgentKind.Writer));
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+
+        var result = await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Failed, result.Outcome);
+        Assert.Equal("Timed out after 00:00:00.1000000", result.Error);
+        var record = Assert.Single(Events());
+        Assert.Equal("Timed out after 00:00:00.1000000", record.Detail);
+        Assert.Empty(Activities());
+        Assert.Equal(PostStatus.Idea, Load(idea.Id).Status);
+    }
+
+    [Fact]
+    public async Task Shutdown_during_a_run_journals_nothing_and_clears_the_mark()
+    {
+        using var shutdown = new CancellationTokenSource();
+        _agents.Add(new HangingAgent(AgentKind.Writer, started: shutdown.Cancel));
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), shutdown.Token));
+
+        Assert.Empty(Events());
+        Assert.Empty(Activities());
+        Assert.Equal(PostStatus.Idea, Load(idea.Id).Status);
+    }
+
+    [Fact]
+    public async Task Finished_work_is_saved_even_if_shutdown_starts_right_after()
+    {
+        using var shutdown = new CancellationTokenSource();
+        AddAgent(AgentKind.Writer, (definition, post) =>
+        {
+            Draft(definition, post);
+            shutdown.Cancel();
+        });
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+
+        var result = await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), shutdown.Token);
+
+        Assert.Equal(StepOutcome.Done, result.Outcome);
+        Assert.Equal(PostStatus.Draft, Load(idea.Id).Status);
+        Assert.Equal(StepOutcome.Done, Assert.Single(Events()).Outcome);
+    }
+
     private List<AgentActivity> Activities()
     {
         using var db = NewContext();
@@ -772,6 +827,7 @@ public sealed class AgentDispatcherTests : IDisposable
         services.AddLogging();
         services.AddSingleton<TimeProvider>(_time);
         services.AddSingleton<INotifier>(_notifier);
+        services.Configure<AgentRunOptions>(options => options.StepTimeout = _stepTimeout);
         services.AddDbContext<XAgentDbContext>(options => options.UseSqlite(_connection));
         foreach (var agent in _agents)
         {
@@ -814,6 +870,18 @@ public sealed class AgentDispatcherTests : IDisposable
             Calls++;
             action(definition, post);
             return Task.CompletedTask;
+        }
+    }
+
+    // Waits until its token is cancelled, like a Claude call that never answers.
+    private sealed class HangingAgent(AgentKind kind, Action? started = null) : IPostAgent
+    {
+        public AgentKind Kind { get; } = kind;
+
+        public async Task RunAsync(AgentDefinition definition, Post post, CancellationToken cancellationToken)
+        {
+            started?.Invoke();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
         }
     }
 

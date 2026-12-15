@@ -44,8 +44,13 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
-    public static IServiceCollection AddXAgentOrchestration(this IServiceCollection services)
+    public static IServiceCollection AddXAgentOrchestration(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddOptions<AgentRunOptions>()
+            .Bind(configuration.GetSection(AgentRunOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<INotifier, LogNotifier>();
         services.AddSingleton<AgentDispatcher>();
