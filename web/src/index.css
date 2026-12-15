@@ -18,3 +18,26 @@ h1 {
   font-size: 28px;
   margin: 0 0 16px;
 }
+
+.api-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.api-status::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #9ca3af;
+}
+
+.api-status.up::before {
+  background: #16a34a;
+}
+
+.api-status.down::before {
+  background: #dc2626;
+}
