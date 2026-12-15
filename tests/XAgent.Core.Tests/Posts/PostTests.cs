@@ -43,8 +43,12 @@ public class PostTests
 
         post.MarkReviewed(_time);
         post.Approve(_time);
+        Assert.Null(post.PublishedAt);
+        _time.Advance();
+        var publishedAt = _time.Now;
         post.MarkPublished(Url, "опубликованный текст", _time);
         Assert.Equal(PostStatus.Published, post.Status);
+        Assert.Equal(publishedAt, post.PublishedAt);
         Assert.Equal(new Uri(Url), post.PostUrl);
         Assert.Equal("опубликованный текст", post.PublishedText);
 
@@ -58,6 +62,7 @@ public class PostTests
         _time.Advance();
         post.MarkAnalyzed(_time);
         Assert.Equal(PostStatus.Analyzed, post.Status);
+        Assert.Equal(publishedAt, post.PublishedAt);
         Assert.Equal(_time.Now, post.UpdatedAt);
         Assert.True(post.CreatedAt < post.UpdatedAt);
     }
@@ -119,6 +124,7 @@ public class PostTests
         Assert.Equal(PostStatus.Idea, post.Status);
         Assert.Null(post.PostUrl);
         Assert.Null(post.PublishedText);
+        Assert.Null(post.PublishedAt);
         Assert.Equal(updatedAt, post.UpdatedAt);
     }
 

@@ -16,6 +16,7 @@ public sealed class Post
     public bool IsPromo { get; private set; }
     public string? PublishedText { get; private set; }
     public Uri? PostUrl { get; private set; }
+    public DateTimeOffset? PublishedAt { get; private set; }
     public string? RejectionReason { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -69,6 +70,7 @@ public sealed class Post
         MoveTo(PostStatus.Published, time);
         PostUrl = postUrl;
         PublishedText = text;
+        PublishedAt = UpdatedAt;
     }
 
     public void AdvanceMeasurement(TimeProvider time)
