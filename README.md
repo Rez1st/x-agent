@@ -27,7 +27,7 @@ dotnet build XAgent.slnx
 dotnet test XAgent.slnx
 ```
 
-Запуск оркестратора. Раз в минуту он смотрит незавершённые посты и пишет в лог, кому из агентов пора работать; самих агентов пока не запускает. В Development он сам создаёт и обновляет базу, см. «База данных»:
+Запуск оркестратора. Раз в минуту он смотрит незавершённые посты и запускает агентов, которым пора работать (реальных агентов пока нет, в логе будет `NotImplemented` или `NoEnabledAgent`). В Development он сам создаёт и обновляет базу, см. «База данных»:
 
 ```powershell
 dotnet run --project src/XAgent.Worker
@@ -114,6 +114,7 @@ dotnet ef migrations add <ИмяМиграции> --project src/XAgent.Infrastru
 | `XMetrics:CsvFolder` | `data/local/x-metrics` | appsettings.json (папка в `.gitignore`) |
 | `Storage:ConnectionString` | `Data Source=data/local/xagent.db` | appsettings.json (SQLite, путь от корня репозитория) |
 | `Orchestrator:TickInterval` | `00:01:00` | appsettings.json Worker (от 5 секунд до 1 часа) |
+| `Orchestrator:MaxStepsPerTick` | `5` | appsettings.json Worker (от 1 до 100; предохранитель расходов) |
 
 Настройки валидируются при старте приложения (`ValidateOnStart`): с неверным значением приложение не запустится и скажет, что не так.
 
