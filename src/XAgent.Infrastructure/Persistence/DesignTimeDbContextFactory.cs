@@ -9,7 +9,7 @@ public sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<XAg
     public XAgentDbContext CreateDbContext(string[] args)
     {
         var options = new DbContextOptionsBuilder<XAgentDbContext>()
-            .UseSqlite(SqliteStorage.EnsureFolder(StorageOptions.DefaultConnectionString))
+            .UseSqlite(SqliteStorage.Prepare(StorageOptions.DefaultConnectionString))
             .Options;
 
         return new XAgentDbContext(options);

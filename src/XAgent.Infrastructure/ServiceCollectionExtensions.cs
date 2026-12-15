@@ -34,7 +34,7 @@ public static class ServiceCollectionExtensions
         services.AddDbContext<XAgentDbContext>((provider, options) =>
         {
             var storage = provider.GetRequiredService<IOptions<StorageOptions>>().Value;
-            options.UseSqlite(SqliteStorage.EnsureFolder(storage.ConnectionString));
+            options.UseSqlite(SqliteStorage.Prepare(storage.ConnectionString));
         });
 
         return services;
