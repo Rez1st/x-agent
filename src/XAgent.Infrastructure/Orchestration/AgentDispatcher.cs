@@ -79,6 +79,29 @@ public sealed partial class AgentDispatcher(
             return new StepResult(step, StepOutcome.Stale);
         }
 
+        if (!await TryMarkRunningAsync(db, definition, post.Id, cancellationToken))
+        {
+            return new StepResult(step, StepOutcome.Stale);
+        }
+
+        try
+        {
+            return await RunMarkedPostStepAsync(step, definition, agent, post, db, cancellationToken);
+        }
+        finally
+        {
+            await ClearRunningAsync(db, definition);
+        }
+    }
+
+    private async Task<StepResult> RunMarkedPostStepAsync(
+        DueStep step,
+        AgentDefinition definition,
+        IPostAgent agent,
+        Post post,
+        XAgentDbContext db,
+        CancellationToken cancellationToken)
+    {
         var before = post.Status;
         try
         {
@@ -136,6 +159,28 @@ public sealed partial class AgentDispatcher(
             return new StepResult(step, StepOutcome.Stale);
         }
 
+        if (!await TryMarkRunningAsync(db, definition, postId: null, cancellationToken))
+        {
+            return new StepResult(step, StepOutcome.Stale);
+        }
+
+        try
+        {
+            return await RunMarkedScheduledStepAsync(step, definition, agent, db, cancellationToken);
+        }
+        finally
+        {
+            await ClearRunningAsync(db, definition);
+        }
+    }
+
+    private async Task<StepResult> RunMarkedScheduledStepAsync(
+        DueStep step,
+        AgentDefinition definition,
+        IScheduledAgent agent,
+        XAgentDbContext db,
+        CancellationToken cancellationToken)
+    {
         try
         {
             var ideas = await agent.RunAsync(definition, cancellationToken);
@@ -158,6 +203,37 @@ public sealed partial class AgentDispatcher(
             LogFailed(logger, definition.Name, exception);
             await JournalOnlyAsync(db, AgentEvent.Record(definition, StepOutcome.Failed, time, detail: exception.Message), cancellationToken);
             return new StepResult(step, StepOutcome.Failed, exception.Message);
+        }
+    }
+
+    // Saved on its own before the run, so the Api can show the agent as working while it runs.
+    private async Task<bool> TryMarkRunningAsync(XAgentDbContext db, AgentDefinition definition, Guid? postId, CancellationToken cancellationToken)
+    {
+        var activity = AgentActivity.Start(definition, postId, time);
+        db.AgentActivities.Add(activity);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            db.Entry(activity).State = EntityState.Detached;
+            LogBusy(logger, definition.Name);
+            return false;
+        }
+    }
+
+    // Runs whatever the outcome, even on shutdown; a mark left by a crash is cleared when the Worker starts.
+    private async Task ClearRunningAsync(XAgentDbContext db, AgentDefinition definition)
+    {
+        try
+        {
+            await db.AgentActivities.Where(activity => activity.AgentId == definition.Id).ExecuteDeleteAsync(CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            LogClearFailed(logger, definition.Name, exception);
         }
     }
 
@@ -220,6 +296,12 @@ public sealed partial class AgentDispatcher(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Could not journal the run of {Agent}")]
     private static partial void LogJournalFailed(ILogger logger, string agent, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Agent} is already running elsewhere; step skipped")]
+    private static partial void LogBusy(ILogger logger, string agent);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Could not clear the running mark of {Agent}; it is cleared when the Worker restarts")]
+    private static partial void LogClearFailed(ILogger logger, string agent, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Could not notify {Recipient}")]
     private static partial void LogNotifyFailed(ILogger logger, Recipient recipient, Exception exception);

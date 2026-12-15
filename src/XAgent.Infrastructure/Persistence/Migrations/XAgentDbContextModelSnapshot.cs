@@ -17,6 +17,22 @@ namespace XAgent.Infrastructure.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
+            modelBuilder.Entity("XAgent.Core.Agents.AgentActivity", b =>
+                {
+                    b.Property<Guid>("AgentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("PostId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("StartedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("AgentId");
+
+                    b.ToTable("AgentActivities", (string)null);
+                });
+
             modelBuilder.Entity("XAgent.Core.Agents.AgentDefinition", b =>
                 {
                     b.Property<Guid>("Id")

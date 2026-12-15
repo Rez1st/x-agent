@@ -592,6 +592,90 @@ public sealed class AgentDispatcherTests : IDisposable
         Assert.Empty(_notifier.Sent);
     }
 
+    [Fact]
+    public async Task Running_agent_is_visible_from_another_context()
+    {
+        List<AgentActivity> seenDuringRun = [];
+        AddAgent(AgentKind.Writer, (definition, post) =>
+        {
+            seenDuringRun = Activities();
+            Draft(definition, post);
+        });
+        var writer = AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+
+        await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
+
+        var activity = Assert.Single(seenDuringRun);
+        Assert.Equal(writer.Id, activity.AgentId);
+        Assert.Equal(idea.Id, activity.PostId);
+        Assert.Equal(_time.Now, activity.StartedAt);
+        Assert.Empty(Activities());
+    }
+
+    [Fact]
+    public async Task Running_mark_is_cleared_after_failure_and_no_progress()
+    {
+        Post? failing = null;
+        AddAgent(AgentKind.Writer, (_, post) =>
+        {
+            if (post.Id == failing!.Id)
+            {
+                throw new InvalidOperationException("Claude недоступен");
+            }
+        });
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        failing = SavedIdea();
+        var idle = SavedIdea();
+
+        var results = await Dispatcher().RunAsync(
+            [new DueStep(failing.Id, AgentKind.Writer), new DueStep(idle.Id, AgentKind.Writer)], 5, CancellationToken.None);
+
+        Assert.Equal([StepOutcome.Failed, StepOutcome.NoProgress], results.Select(result => result.Outcome));
+        Assert.Empty(Activities());
+    }
+
+    [Fact]
+    public async Task Agent_running_elsewhere_is_not_started_twice()
+    {
+        var writer = AddAgent(AgentKind.Writer, Draft);
+        var definition = AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+        Save(AgentActivity.Start(definition, Guid.NewGuid(), _time));
+
+        var result = await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Stale, result.Outcome);
+        Assert.Equal(0, writer.Calls);
+        Assert.Single(Activities());
+        Assert.Equal(PostStatus.Idea, Load(idea.Id).Status);
+    }
+
+    [Fact]
+    public async Task Running_scout_is_marked_without_a_post()
+    {
+        List<AgentActivity> seenDuringRun = [];
+        AddScout((_, _) =>
+        {
+            seenDuringRun = Activities();
+            return [];
+        });
+        var definition = AddDefinition(AgentKind.Scout, "Разведчик", enabled: true);
+
+        await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+
+        var activity = Assert.Single(seenDuringRun);
+        Assert.Equal(definition.Id, activity.AgentId);
+        Assert.Null(activity.PostId);
+        Assert.Empty(Activities());
+    }
+
+    private List<AgentActivity> Activities()
+    {
+        using var db = NewContext();
+        return db.AgentActivities.AsNoTracking().ToList();
+    }
+
     private static DueStep ScoutStep(AgentDefinition definition) => new(null, AgentKind.Scout, definition.Id);
 
     private async Task<IReadOnlyList<DueStep>> DueScheduled()

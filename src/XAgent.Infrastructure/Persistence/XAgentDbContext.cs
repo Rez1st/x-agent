@@ -12,6 +12,7 @@ public sealed class XAgentDbContext(DbContextOptions<XAgentDbContext> options) :
     public DbSet<Post> Posts => Set<Post>();
     public DbSet<AgentDefinition> Agents => Set<AgentDefinition>();
     public DbSet<AgentEvent> AgentEvents => Set<AgentEvent>();
+    public DbSet<AgentActivity> AgentActivities => Set<AgentActivity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
