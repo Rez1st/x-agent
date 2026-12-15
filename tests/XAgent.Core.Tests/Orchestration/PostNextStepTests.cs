@@ -91,7 +91,7 @@ public class PostNextStepTests
 
         Assert.Equal([new DueStep(idea.Id, AgentKind.Writer), new DueStep(draft.Id, AgentKind.Critic)], plan.Due);
         Assert.Equal(1, plan.WaitingForMarketer);
-        Assert.Equal(1, plan.Scheduled);
+        Assert.Equal(1, plan.MeasurementsPending);
         Assert.False(plan.IsIdle);
         Assert.Equal("due: Writer 1, Critic 1; waiting for marketer: 1; measurements scheduled: 1", plan.Describe());
     }
@@ -105,7 +105,7 @@ public class PostNextStepTests
         var plan = TickPlan.Build([published], _time.Now);
 
         Assert.Equal([new DueStep(published.Id, AgentKind.Stats)], plan.Due);
-        Assert.Equal(0, plan.Scheduled);
+        Assert.Equal(0, plan.MeasurementsPending);
     }
 
     [Fact]

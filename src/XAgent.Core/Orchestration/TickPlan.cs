@@ -9,11 +9,11 @@ public sealed record DueStep(Guid? PostId, AgentKind Agent, Guid? AgentId = null
 public sealed record TickPlan(
     IReadOnlyList<DueStep> Due,
     int WaitingForMarketer,
-    int Scheduled,
+    int MeasurementsPending,
     IReadOnlyList<Guid> Broken,
     int BackingOff = 0)
 {
-    public bool IsIdle => Due.Count == 0 && WaitingForMarketer == 0 && Scheduled == 0 && Broken.Count == 0 && BackingOff == 0;
+    public bool IsIdle => Due.Count == 0 && WaitingForMarketer == 0 && MeasurementsPending == 0 && Broken.Count == 0 && BackingOff == 0;
 
     public static TickPlan Build(IEnumerable<Post> posts, DateTimeOffset now)
     {
@@ -21,7 +21,7 @@ public sealed record TickPlan(
         var due = new List<DueStep>();
         var broken = new List<Guid>();
         var waitingForMarketer = 0;
-        var scheduled = 0;
+        var measurementsPending = 0;
 
         foreach (var post in posts)
         {
@@ -43,7 +43,7 @@ public sealed record TickPlan(
             }
             else if (step.Owner == StepOwner.Agent)
             {
-                scheduled++;
+                measurementsPending++;
             }
             else if (step.Owner == StepOwner.Marketer)
             {
@@ -51,7 +51,7 @@ public sealed record TickPlan(
             }
         }
 
-        return new TickPlan(due, waitingForMarketer, scheduled, broken);
+        return new TickPlan(due, waitingForMarketer, measurementsPending, broken);
     }
 
     // Posts whose last runs failed wait out their pause and do not take the step limit.
@@ -74,6 +74,6 @@ public sealed record TickPlan(
             : string.Join(", ", Due.GroupBy(step => step.Agent).OrderBy(group => group.Key).Select(group => $"{group.Key} {group.Count()}"));
         var backingOff = BackingOff == 0 ? "" : $"; backing off: {BackingOff}";
         var broken = Broken.Count == 0 ? "" : $"; broken: {Broken.Count}";
-        return $"due: {byAgent}; waiting for marketer: {WaitingForMarketer}; measurements scheduled: {Scheduled}{backingOff}{broken}";
+        return $"due: {byAgent}; waiting for marketer: {WaitingForMarketer}; measurements scheduled: {MeasurementsPending}{backingOff}{broken}";
     }
 }

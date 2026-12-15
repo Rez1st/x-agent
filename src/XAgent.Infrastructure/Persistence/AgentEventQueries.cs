@@ -5,10 +5,12 @@ namespace XAgent.Infrastructure.Persistence;
 
 public static class AgentEventQueries
 {
+    // Records of one moment are ordered by Id as well, so the same journal always gives the same answer.
     public static Task<DateTimeOffset?> LastRunAsync(this XAgentDbContext db, Guid agentId, CancellationToken cancellationToken) =>
         db.AgentEvents.AsNoTracking()
             .Where(record => record.AgentId == agentId)
             .OrderByDescending(record => record.OccurredAt)
+            .ThenByDescending(record => record.Id)
             .Select(record => (DateTimeOffset?)record.OccurredAt)
             .FirstOrDefaultAsync(cancellationToken);
 
@@ -17,6 +19,7 @@ public static class AgentEventQueries
         db.AgentEvents.AsNoTracking()
             .Where(record => record.AgentId == agentId && record.PostId == postId)
             .OrderByDescending(record => record.OccurredAt)
+            .ThenByDescending(record => record.Id)
             .Select(record => (StepOutcome?)record.Outcome)
             .FirstOrDefaultAsync(cancellationToken);
 
