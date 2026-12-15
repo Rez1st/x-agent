@@ -6,7 +6,7 @@ interface Props {
 }
 
 export function Office({ refreshMs = 5_000 }: Props) {
-  const { agents, failed, checkedAt } = useAgents(refreshMs)
+  const { agents, failed, receivedAt } = useAgents(refreshMs)
 
   return (
     <section aria-label="Офис агентов">
@@ -17,11 +17,11 @@ export function Office({ refreshMs = 5_000 }: Props) {
       )}
       {agents === null && !failed && <p className="office-note">Загружаю агентов…</p>}
       {agents?.length === 0 && <p className="office-note">Агентов пока нет</p>}
-      {agents && agents.length > 0 && checkedAt && (
+      {agents && agents.length > 0 && receivedAt && (
         <ul className="office">
           {agents.map((agent) => (
             <li key={agent.id}>
-              <AgentComputer agent={agent} now={checkedAt} />
+              <AgentComputer agent={agent} now={receivedAt} />
             </li>
           ))}
         </ul>

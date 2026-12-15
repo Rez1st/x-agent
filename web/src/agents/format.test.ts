@@ -50,6 +50,14 @@ describe('lastActionText', () => {
   })
 })
 
+test('values the page does not know are shown as they came', () => {
+  const run = { at: minutesAgo(5), postId: null, detail: null } as const
+  const unknown = JSON.parse('{"outcome":"Skipped","fromStatus":"Archived","toStatus":"Draft"}')
+
+  expect(lastActionText({ ...run, ...unknown }, now)).toBe('Skipped · 5 мин назад')
+  expect(lastActionText({ ...run, ...unknown, outcome: 'Done' }, now)).toBe('Archived → Черновик · 5 мин назад')
+})
+
 describe('workingText', () => {
   test('shows how long and on which post', () => {
     const card = agent({ state: 'Working', workingSince: minutesAgo(2), workingOnPostId: '84996720-ddb6-48bb-b3b8-c58a8ce53511' })

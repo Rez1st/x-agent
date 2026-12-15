@@ -1,4 +1,4 @@
-import { kindLabels, lastActionText, stateLabels, workingText } from './format.ts'
+import { kindLabels, label, lastActionText, stateLabels, workingText } from './format.ts'
 import type { AgentCard } from './types.ts'
 
 interface Props {
@@ -8,11 +8,12 @@ interface Props {
 
 // The screen only decorates; the state is always written out in words as well.
 export function AgentComputer({ agent, now }: Props) {
-  const state = agent.state === 'Working' ? workingText(agent, now) : stateLabels[agent.state]
-  const kind = kindLabels[agent.kind]
+  const stateWord = label(stateLabels, agent.state)
+  const state = agent.state === 'Working' ? workingText(agent, now) : stateWord
+  const kind = label(kindLabels, agent.kind)
 
   return (
-    <article className={`computer ${agent.state.toLowerCase()}`} aria-label={`${agent.name}: ${stateLabels[agent.state]}`}>
+    <article className={`computer ${agent.state.toLowerCase()}`} aria-label={`${agent.name}: ${stateWord}`}>
       <div className="monitor" aria-hidden="true">
         <div className="screen">
           {agent.state === 'Working' && (

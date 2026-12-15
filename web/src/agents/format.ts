@@ -29,6 +29,11 @@ export const statusLabels: Record<PostStatus, string> = {
   Analyzed: 'Разобран',
 }
 
+// A value the page does not know yet (a new agent kind, say) is shown as it came from the Api.
+export function label(labels: Readonly<Record<string, string>>, value: string): string {
+  return labels[value] ?? value
+}
+
 const minute = 60_000
 const hour = 60 * minute
 const day = 24 * hour
@@ -66,13 +71,15 @@ function action(run: AgentLastRun): string {
   switch (run.outcome) {
     case 'Done':
       if (run.fromStatus && run.toStatus) {
-        return `${statusLabels[run.fromStatus]} → ${statusLabels[run.toStatus]}`
+        return `${label(statusLabels, run.fromStatus)} → ${label(statusLabels, run.toStatus)}`
       }
       return ideas(run.detail) ?? run.detail ?? 'Готово'
     case 'NoProgress':
       return 'Без изменений'
     case 'Failed':
       return `Сбой: ${run.detail ?? 'без текста ошибки'}`
+    default:
+      return run.detail ?? String(run.outcome)
   }
 }
 

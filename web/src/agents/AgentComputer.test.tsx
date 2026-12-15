@@ -16,6 +16,17 @@ test.each<[AgentState, string]>([
   expect(screen.getByText(word)).toBeDefined()
 })
 
+test('unknown kind and state are shown as they came', () => {
+  const card = JSON.parse(JSON.stringify(agent({ name: 'Ревьюер' })))
+  card.kind = 'Reviewer'
+  card.state = 'Paused'
+
+  render(<AgentComputer agent={card} now={now} />)
+
+  expect(screen.getByRole('article', { name: 'Ревьюер: Paused' })).toBeDefined()
+  expect(screen.getByText('Reviewer', { selector: '.computer-kind' })).toBeDefined()
+})
+
 test('working agent shows time and post', () => {
   const card = agent({ state: 'Working', workingSince: minutesAgo(3), workingOnPostId: '84996720-ddb6-48bb-b3b8-c58a8ce53511' })
 
