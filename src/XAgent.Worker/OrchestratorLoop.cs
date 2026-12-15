@@ -70,6 +70,11 @@ public sealed partial class OrchestratorLoop(
         }
 
         _lastSummary = summary;
+        if (plan.Broken.Count > 0)
+        {
+            LogBroken(logger, string.Join(", ", plan.Broken));
+        }
+
         if (plan.IsIdle && scheduled.Count == 0)
         {
             LogIdle(logger);
@@ -91,6 +96,9 @@ public sealed partial class OrchestratorLoop(
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Orchestrator: unchanged, {Summary}")]
     private static partial void LogUnchanged(ILogger logger, string summary);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Orchestrator: posts skipped as inconsistent, check them by hand: {PostIds}")]
+    private static partial void LogBroken(ILogger logger, string postIds);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Orchestrator tick failed; next tick will retry")]
     private static partial void LogTickFailed(ILogger logger, Exception exception);

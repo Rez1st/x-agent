@@ -117,6 +117,32 @@ public class PostNextStepTests
         Assert.Equal("due: none; waiting for marketer: 0; measurements scheduled: 0", plan.Describe());
     }
 
+    [Fact]
+    public void Broken_post_is_set_aside_and_the_others_still_run()
+    {
+        var broken = PostIn(PostStatus.Published);
+        typeof(Post).GetProperty(nameof(Post.PublishedAt))!.SetValue(broken, null);
+        var idea = PostIn(PostStatus.Idea);
+
+        var plan = TickPlan.Build([broken, idea], _time.Now);
+
+        Assert.Equal([new DueStep(idea.Id, AgentKind.Writer)], plan.Due);
+        Assert.Equal([broken.Id], plan.Broken);
+        Assert.Equal("due: Writer 1; waiting for marketer: 0; measurements scheduled: 0; broken: 1", plan.Describe());
+    }
+
+    [Fact]
+    public void Plan_with_only_broken_posts_is_not_idle()
+    {
+        var broken = PostIn(PostStatus.Measured1h);
+        typeof(Post).GetProperty(nameof(Post.PublishedAt))!.SetValue(broken, null);
+
+        var plan = TickPlan.Build([broken], _time.Now);
+
+        Assert.Empty(plan.Due);
+        Assert.False(plan.IsIdle);
+    }
+
     private Post PostIn(PostStatus status)
     {
         var post = Post.CreateIdea("тема", _time);
