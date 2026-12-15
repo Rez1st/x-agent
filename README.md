@@ -73,6 +73,15 @@ npm run dev
 
 Проверки: `npm run lint` (oxlint) и `npm run build` (TypeScript + сборка в `web/dist`).
 
+Что отдаёт Api фронту:
+
+| Запрос | Что возвращает |
+|---|---|
+| `GET /health` | `{"status":"ok"}` |
+| `GET /api/agents` | карточки агентов: `name`, `kind`, `enabled`, `state` (`Idle`, `Working`, `Error`, `Disabled`), `workingSince`, `workingOnPostId`, `lastRun` (последний запуск из журнала) |
+
+В Development Api сам применяет миграции, как и Worker. Авторизации пока нет: Api рассчитан только на localhost.
+
 Пакеты ставятся без установочных скриптов (`web/.npmrc`: `ignore-scripts=true`), новые зависимости записываются точной версией (`save-exact=true`).
 
 ## Секреты
@@ -171,6 +180,7 @@ x-agent/
   src/XAgent.Api                API для фронта                          → Core, Infrastructure
   tests/XAgent.Core.Tests       тесты домена (xUnit)                    → Core
   tests/XAgent.Infrastructure.Tests  тесты хранилища (SQLite в памяти) → Infrastructure
+  tests/XAgent.Api.Tests        тесты Api (WebApplicationFactory)       → Api
   web/                          фронт «офис агентов»: Vite + React + TypeScript
 ```
 
