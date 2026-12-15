@@ -7,6 +7,7 @@
     <Project Path="src/XAgent.Worker/XAgent.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/XAgent.Api.Tests/XAgent.Api.Tests.csproj" />
     <Project Path="tests/XAgent.Core.Tests/XAgent.Core.Tests.csproj" />
     <Project Path="tests/XAgent.Infrastructure.Tests/XAgent.Infrastructure.Tests.csproj" />
   </Folder>

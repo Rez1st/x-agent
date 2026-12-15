@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using XAgent.Api.Endpoints;
 using XAgent.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -5,12 +7,17 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddOpenApi();
 builder.Services.AddXAgentOptions(builder.Configuration);
 builder.Services.AddXAgentStorage(builder.Configuration);
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+
+    // Local convenience only, like the Worker; in Azure migrations are a separate deploy step.
+    await app.Services.MigrateXAgentDatabaseAsync();
 }
 
 app.UseHttpsRedirection();
@@ -18,4 +25,9 @@ app.UseHttpsRedirection();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }))
     .WithName("Health");
 
-app.Run();
+app.MapAgentEndpoints();
+
+await app.RunAsync();
+
+// Lets the Api tests start the app with WebApplicationFactory.
+public partial class Program;
