@@ -48,17 +48,21 @@ public sealed partial class OrchestratorLoop(
     private async Task TickAsync(CancellationToken stoppingToken)
     {
         TickPlan plan;
+        IReadOnlyList<DueStep> scheduled;
         await using (var scope = scopes.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<XAgentDbContext>();
+            var now = time.GetUtcNow();
             var posts = await db.ActivePosts().ToListAsync(stoppingToken);
-            plan = TickPlan.Build(posts, time.GetUtcNow());
+            plan = TickPlan.Build(posts, now);
+            scheduled = await db.DueScheduledStepsAsync(now, stoppingToken);
         }
 
-        var results = await dispatcher.RunAsync(plan.Due, options.Value.MaxStepsPerTick, stoppingToken);
+        // Post steps go first: finishing posts matters more than finding new ideas.
+        var results = await dispatcher.RunAsync(plan.Due.Concat(scheduled), options.Value.MaxStepsPerTick, stoppingToken);
 
         // Log only changes, so a waiting queue does not repeat every minute.
-        var summary = $"{plan.Describe()} | run: {StepResult.Describe(results)}";
+        var summary = $"{plan.Describe()}; scheduled due: {scheduled.Count} | run: {StepResult.Describe(results)}";
         if (summary == _lastSummary)
         {
             LogUnchanged(logger, summary);
@@ -66,7 +70,7 @@ public sealed partial class OrchestratorLoop(
         }
 
         _lastSummary = summary;
-        if (plan.IsIdle)
+        if (plan.IsIdle && scheduled.Count == 0)
         {
             LogIdle(logger);
         }
