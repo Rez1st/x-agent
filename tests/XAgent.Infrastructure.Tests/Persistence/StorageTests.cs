@@ -1,6 +1,8 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using XAgent.Core.Agents;
+using XAgent.Core.Events;
+using XAgent.Core.Orchestration;
 using XAgent.Core.Posts;
 using XAgent.Infrastructure.Persistence;
 
@@ -203,6 +205,30 @@ public sealed class StorageTests : IDisposable
         db.Agents.Add(AgentDefinition.Create(AgentKind.Critic, "Автор", "другой промпт", TimeSpan.FromHours(2), null, _time));
 
         Assert.Throws<DbUpdateException>(() => db.SaveChanges());
+    }
+
+    [Fact]
+    public void Agent_event_round_trips_with_text_columns()
+    {
+        var writer = AgentDefinition.Create(AgentKind.Writer, "Автор", "промпт", TimeSpan.FromHours(1), null, _time);
+        var postId = Guid.NewGuid();
+        var record = AgentEvent.Record(writer, StepOutcome.Done, _time, postId, PostStatus.Idea, PostStatus.Draft, "черновик готов");
+        Save(record);
+
+        using var db = NewContext();
+        var loaded = db.AgentEvents.Single(e => e.Id == record.Id);
+        var raw = db.Database.SqlQueryRaw<string>(
+            "SELECT \"AgentKind\" || '/' || \"Outcome\" || '/' || \"FromStatus\" || '/' || \"ToStatus\" AS \"Value\" FROM \"AgentEvents\"").Single();
+
+        Assert.Equal(record.OccurredAt.UtcTicks, loaded.OccurredAt.UtcTicks);
+        Assert.Equal(writer.Id, loaded.AgentId);
+        Assert.Equal("Автор", loaded.AgentName);
+        Assert.Equal(postId, loaded.PostId);
+        Assert.Equal(StepOutcome.Done, loaded.Outcome);
+        Assert.Equal(PostStatus.Idea, loaded.FromStatus);
+        Assert.Equal(PostStatus.Draft, loaded.ToStatus);
+        Assert.Equal("черновик готов", loaded.Detail);
+        Assert.Equal("Writer/Done/Idea/Draft", raw);
     }
 
     private XAgentDbContext NewContext() =>
