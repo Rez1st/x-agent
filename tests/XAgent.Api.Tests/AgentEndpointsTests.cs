@@ -100,6 +100,20 @@ public sealed class AgentEndpointsTests : IDisposable
         Assert.Equal(JsonValueKind.Null, criticCard.GetProperty("lastRun").ValueKind);
     }
 
+    [Fact]
+    public async Task Post_counts_come_for_every_status_as_text()
+    {
+        var client = _factory.CreateClient();
+        Seed(Post.CreateIdea("тема", TimeProvider.System), Post.CreateIdea("ещё тема", TimeProvider.System));
+
+        var counts = await Json(await client.GetAsync("/api/posts/counts"));
+
+        Assert.Equal(Enum.GetValues<PostStatus>().Length, counts.GetArrayLength());
+        Assert.Equal("Idea", counts[0].GetProperty("status").GetString());
+        Assert.Equal(2, counts[0].GetProperty("count").GetInt32());
+        Assert.Equal(0, counts[1].GetProperty("count").GetInt32());
+    }
+
     private void Seed(params object[] entities)
     {
         using var scope = _factory.Services.CreateScope();

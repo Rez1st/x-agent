@@ -30,6 +30,7 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" }))
     .WithName("Health");
 
 app.MapAgentEndpoints();
+app.MapPostEndpoints();
 
 await app.RunAsync();
 

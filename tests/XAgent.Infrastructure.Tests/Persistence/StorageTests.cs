@@ -158,6 +158,23 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public async Task Status_counts_cover_every_status()
+    {
+        var reviewed = Post.CreateIdea("проверен", _time);
+        reviewed.WriteDraft("текст", "гипотеза", isPromo: false, _time);
+        reviewed.MarkReviewed(_time);
+        Save(Post.CreateIdea("идея 1", _time), Post.CreateIdea("идея 2", _time), reviewed);
+
+        using var db = NewContext();
+        var counts = await db.StatusCountsAsync(CancellationToken.None);
+
+        Assert.Equal(Enum.GetValues<PostStatus>(), counts.Select(count => count.Status));
+        Assert.Equal(2, counts.Single(count => count.Status == PostStatus.Idea).Count);
+        Assert.Equal(1, counts.Single(count => count.Status == PostStatus.Reviewed).Count);
+        Assert.Equal(3, counts.Sum(count => count.Count));
+    }
+
+    [Fact]
     public void Agent_round_trips_all_fields()
     {
         var scout = AgentDefinition.Create(AgentKind.Scout, "Разведчик", "темы перевода", TimeSpan.FromMinutes(30), null, _time);
