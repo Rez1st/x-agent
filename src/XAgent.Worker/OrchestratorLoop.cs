@@ -1,12 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using XAgent.Core.Orchestration;
+using XAgent.Infrastructure.Orchestration;
 using XAgent.Infrastructure.Persistence;
 
 namespace XAgent.Worker;
 
 public sealed partial class OrchestratorLoop(
     IServiceScopeFactory scopes,
+    AgentDispatcher dispatcher,
     IOptions<OrchestratorOptions> options,
     TimeProvider time,
     ILogger<OrchestratorLoop> logger) : BackgroundService
@@ -45,13 +47,18 @@ public sealed partial class OrchestratorLoop(
 
     private async Task TickAsync(CancellationToken stoppingToken)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<XAgentDbContext>();
-        var posts = await db.ActivePosts().ToListAsync(stoppingToken);
-        var plan = TickPlan.Build(posts, time.GetUtcNow());
+        TickPlan plan;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<XAgentDbContext>();
+            var posts = await db.ActivePosts().ToListAsync(stoppingToken);
+            plan = TickPlan.Build(posts, time.GetUtcNow());
+        }
+
+        var results = await dispatcher.RunAsync(plan.Due, options.Value.MaxStepsPerTick, stoppingToken);
 
         // Log only changes, so a waiting queue does not repeat every minute.
-        var summary = plan.Describe();
+        var summary = $"{plan.Describe()} | run: {StepResult.Describe(results)}";
         if (summary == _lastSummary)
         {
             LogUnchanged(logger, summary);

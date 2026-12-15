@@ -8,7 +8,7 @@ builder.Services.AddOptions<OrchestratorOptions>()
     .Bind(builder.Configuration.GetSection(OrchestratorOptions.SectionName))
     .ValidateDataAnnotations()
     .ValidateOnStart();
-builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddXAgentOrchestration();
 builder.Services.AddHostedService<OrchestratorLoop>();
 
 var host = builder.Build();
