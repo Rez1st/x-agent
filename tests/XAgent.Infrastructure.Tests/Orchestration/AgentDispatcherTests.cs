@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using XAgent.Core.Agents;
+using XAgent.Core.Events;
 using XAgent.Core.Orchestration;
 using XAgent.Core.Posts;
 using XAgent.Infrastructure.Orchestration;
@@ -16,6 +17,7 @@ public sealed class AgentDispatcherTests : IDisposable
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
     private readonly ManualTime _time = new(new DateTimeOffset(2026, 12, 15, 9, 0, 0, TimeSpan.Zero));
     private readonly List<IPostAgent> _agents = [];
+    private readonly List<IScheduledAgent> _scheduled = [];
 
     public AgentDispatcherTests()
     {
@@ -192,6 +194,218 @@ public sealed class AgentDispatcherTests : IDisposable
         Assert.Equal(PostStatus.Idea, Load(ideas[2].Id).Status);
     }
 
+    [Fact]
+    public async Task Done_run_is_journaled_with_the_post_move()
+    {
+        AddAgent(AgentKind.Writer, Draft);
+        var writer = AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+
+        await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
+
+        var record = Assert.Single(Events());
+        Assert.Equal(writer.Id, record.AgentId);
+        Assert.Equal("Автор", record.AgentName);
+        Assert.Equal(idea.Id, record.PostId);
+        Assert.Equal(StepOutcome.Done, record.Outcome);
+        Assert.Equal(PostStatus.Idea, record.FromStatus);
+        Assert.Equal(PostStatus.Draft, record.ToStatus);
+        Assert.Equal(_time.Now, record.OccurredAt);
+    }
+
+    [Fact]
+    public async Task Failed_run_is_journaled_without_its_changes()
+    {
+        AddAgent(AgentKind.Writer, (_, post) =>
+        {
+            post.WriteDraft("половина работы", "гипотеза", isPromo: false, _time);
+            throw new InvalidOperationException("Claude недоступен");
+        });
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+
+        await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
+
+        var record = Assert.Single(Events());
+        Assert.Equal(StepOutcome.Failed, record.Outcome);
+        Assert.Equal("Claude недоступен", record.Detail);
+        Assert.Equal(PostStatus.Idea, record.FromStatus);
+        Assert.Null(record.ToStatus);
+        Assert.Equal(PostStatus.Idea, Load(idea.Id).Status);
+    }
+
+    [Fact]
+    public async Task Run_without_progress_is_journaled()
+    {
+        AddAgent(AgentKind.Writer, (_, _) => { });
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+
+        await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.NoProgress, Assert.Single(Events()).Outcome);
+    }
+
+    [Fact]
+    public async Task Skips_are_not_journaled()
+    {
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        AddDefinition(AgentKind.Critic, "Критик", enabled: false);
+        AddAgent(AgentKind.Critic, (_, post) => post.MarkReviewed(_time));
+        var idea = SavedIdea();
+        var other = SavedIdea();
+
+        var results = await Dispatcher().RunAsync(
+            [new DueStep(idea.Id, AgentKind.Writer), new DueStep(other.Id, AgentKind.Critic)],
+            maxSteps: 5,
+            CancellationToken.None);
+
+        Assert.Equal([StepOutcome.NotImplemented, StepOutcome.NoEnabledAgent], results.Select(result => result.Outcome));
+        Assert.Empty(Events());
+    }
+
+    [Fact]
+    public async Task Scout_ideas_are_saved_with_the_journal_record()
+    {
+        var scout = AddScout((definition, time) =>
+        [
+            Post.CreateIdea($"{definition.Name}: ложные друзья переводчика", time),
+            Post.CreateIdea($"{definition.Name}: мемы про машинный перевод", time)
+        ]);
+        var definition = AddDefinition(AgentKind.Scout, "Разведчик", enabled: true);
+
+        var result = await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Done, result.Outcome);
+        Assert.Equal(1, scout.Calls);
+        Assert.Equal(
+            ["Разведчик: ложные друзья переводчика", "Разведчик: мемы про машинный перевод"],
+            Posts().Where(post => post.Status == PostStatus.Idea).Select(post => post.Topic).Order());
+        var record = Assert.Single(Events());
+        Assert.Equal(definition.Id, record.AgentId);
+        Assert.Null(record.PostId);
+        Assert.Equal("2 ideas", record.Detail);
+    }
+
+    [Fact]
+    public async Task Scout_with_nothing_to_offer_is_still_a_run()
+    {
+        AddScout((_, _) => []);
+        var definition = AddDefinition(AgentKind.Scout, "Разведчик", enabled: true);
+
+        var result = await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Done, result.Outcome);
+        Assert.Equal("0 ideas", Assert.Single(Events()).Detail);
+        Assert.Empty(Posts());
+    }
+
+    [Fact]
+    public async Task Scout_waits_for_its_interval()
+    {
+        var scout = AddScout((_, time) => [Post.CreateIdea("тема", time)]);
+        var definition = AddDefinition(AgentKind.Scout, "Разведчик", enabled: true);
+
+        var first = await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+        _time.Advance(definition.RunEvery - TimeSpan.FromSeconds(1));
+        var early = await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var onTime = await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+
+        Assert.Equal([StepOutcome.Done, StepOutcome.Stale, StepOutcome.Done], new[] { first.Outcome, early.Outcome, onTime.Outcome });
+        Assert.Equal(2, scout.Calls);
+        Assert.Equal(2, Events().Count);
+    }
+
+    [Fact]
+    public async Task Failed_scout_run_counts_as_a_run()
+    {
+        var scout = AddScout((_, _) => throw new HttpRequestException("RSS недоступен"));
+        var definition = AddDefinition(AgentKind.Scout, "Разведчик", enabled: true);
+
+        var failed = await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+        var retry = await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Failed, failed.Outcome);
+        Assert.Equal(StepOutcome.Stale, retry.Outcome);
+        Assert.Equal(1, scout.Calls);
+        Assert.Equal("RSS недоступен", Assert.Single(Events()).Detail);
+    }
+
+    [Fact]
+    public async Task Scout_returning_non_ideas_saves_nothing()
+    {
+        AddScout((_, time) =>
+        {
+            var post = Post.CreateIdea("тема", time);
+            post.WriteDraft("сразу черновик", "гипотеза", isPromo: false, time);
+            return [post];
+        });
+        var definition = AddDefinition(AgentKind.Scout, "Разведчик", enabled: true);
+
+        var result = await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Failed, result.Outcome);
+        Assert.Empty(Posts());
+        Assert.Equal(StepOutcome.Failed, Assert.Single(Events()).Outcome);
+    }
+
+    [Fact]
+    public async Task Disabled_scout_is_not_run()
+    {
+        var scout = AddScout((_, time) => [Post.CreateIdea("тема", time)]);
+        var definition = AddDefinition(AgentKind.Scout, "Разведчик", enabled: false);
+
+        var result = await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.NoEnabledAgent, result.Outcome);
+        Assert.Equal(0, scout.Calls);
+    }
+
+    [Fact]
+    public async Task Due_scheduled_steps_follow_the_journal()
+    {
+        AddScout((_, _) => []);
+        var enabled = AddDefinition(AgentKind.Scout, "Разведчик", enabled: true);
+        AddDefinition(AgentKind.Scout, "Разведчик выключенный", enabled: false);
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+
+        Assert.Equal([ScoutStep(enabled)], await DueScheduled());
+
+        await Dispatcher().RunStepAsync(ScoutStep(enabled), CancellationToken.None);
+        Assert.Empty(await DueScheduled());
+
+        _time.Advance(enabled.RunEvery);
+        Assert.Equal([ScoutStep(enabled)], await DueScheduled());
+    }
+
+    private static DueStep ScoutStep(AgentDefinition definition) => new(null, AgentKind.Scout, definition.Id);
+
+    private async Task<IReadOnlyList<DueStep>> DueScheduled()
+    {
+        using var db = NewContext();
+        return await db.DueScheduledStepsAsync(_time.Now, CancellationToken.None);
+    }
+
+    private FakeScout AddScout(Func<AgentDefinition, TimeProvider, IReadOnlyList<Post>> run)
+    {
+        var scout = new FakeScout(run, _time);
+        _scheduled.Add(scout);
+        return scout;
+    }
+
+    private List<AgentEvent> Events()
+    {
+        using var db = NewContext();
+        return db.AgentEvents.AsNoTracking().ToList();
+    }
+
+    private List<Post> Posts()
+    {
+        using var db = NewContext();
+        return db.Posts.AsNoTracking().ToList();
+    }
+
     private void Draft(AgentDefinition definition, Post post) =>
         post.WriteDraft("черновик", "гипотеза", isPromo: false, _time);
 
@@ -202,7 +416,7 @@ public sealed class AgentDispatcherTests : IDisposable
         return agent;
     }
 
-    private void AddDefinition(AgentKind kind, string name, bool enabled)
+    private AgentDefinition AddDefinition(AgentKind kind, string name, bool enabled)
     {
         var definition = AgentDefinition.Create(kind, name, $"промпт {name}", TimeSpan.FromHours(1), null, _time);
         if (enabled)
@@ -211,6 +425,7 @@ public sealed class AgentDispatcherTests : IDisposable
         }
 
         Save(definition);
+        return definition;
     }
 
     private Post SavedIdea()
@@ -229,6 +444,11 @@ public sealed class AgentDispatcherTests : IDisposable
         foreach (var agent in _agents)
         {
             services.AddSingleton(agent);
+        }
+
+        foreach (var scout in _scheduled)
+        {
+            services.AddSingleton(scout);
         }
 
         services.AddSingleton<AgentDispatcher>();
@@ -262,6 +482,19 @@ public sealed class AgentDispatcherTests : IDisposable
             Calls++;
             action(definition, post);
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeScout(Func<AgentDefinition, TimeProvider, IReadOnlyList<Post>> run, TimeProvider time) : IScheduledAgent
+    {
+        public int Calls { get; private set; }
+
+        public AgentKind Kind => AgentKind.Scout;
+
+        public Task<IReadOnlyList<Post>> RunAsync(AgentDefinition definition, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(run(definition, time));
         }
     }
 

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using XAgent.Core.Agents;
+using XAgent.Core.Events;
 using XAgent.Core.Orchestration;
 using XAgent.Core.Posts;
 using XAgent.Infrastructure.Persistence;
@@ -30,13 +31,25 @@ public sealed partial class AgentDispatcher(
         return results;
     }
 
-    // Each step gets its own scope and DbContext: it is saved as a whole or not at all.
+    // Each step gets its own scope and DbContext: the change and its journal record
+    // are saved together, or only the journal record of a failed run.
     public async Task<StepResult> RunStepAsync(DueStep step, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(step);
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<XAgentDbContext>();
+        return step.PostId is null
+            ? await RunScheduledStepAsync(step, scope.ServiceProvider, db, cancellationToken)
+            : await RunPostStepAsync(step, step.PostId.Value, scope.ServiceProvider, db, cancellationToken);
+    }
 
+    private async Task<StepResult> RunPostStepAsync(
+        DueStep step,
+        Guid postId,
+        IServiceProvider services,
+        XAgentDbContext db,
+        CancellationToken cancellationToken)
+    {
         var definition = await db.Agents.AsNoTracking()
             .Where(agent => agent.Kind == step.Agent && agent.IsEnabled)
             .OrderBy(agent => agent.CreatedAt)
@@ -46,13 +59,13 @@ public sealed partial class AgentDispatcher(
             return new StepResult(step, StepOutcome.NoEnabledAgent);
         }
 
-        var agent = scope.ServiceProvider.GetServices<IPostAgent>().FirstOrDefault(candidate => candidate.Kind == step.Agent);
+        var agent = services.GetServices<IPostAgent>().FirstOrDefault(candidate => candidate.Kind == step.Agent);
         if (agent is null)
         {
             return new StepResult(step, StepOutcome.NotImplemented);
         }
 
-        var post = await db.Posts.SingleOrDefaultAsync(candidate => candidate.Id == step.PostId, cancellationToken);
+        var post = await db.Posts.SingleOrDefaultAsync(candidate => candidate.Id == postId, cancellationToken);
         if (post is null)
         {
             return new StepResult(step, StepOutcome.Stale);
@@ -71,26 +84,98 @@ public sealed partial class AgentDispatcher(
             if (post.Status == before)
             {
                 LogNoProgress(logger, definition.Name, post.Id, before);
+                await JournalOnlyAsync(db, AgentEvent.Record(definition, StepOutcome.NoProgress, time, post.Id, before), cancellationToken);
                 return new StepResult(step, StepOutcome.NoProgress);
             }
 
+            db.AgentEvents.Add(AgentEvent.Record(definition, StepOutcome.Done, time, post.Id, before, post.Status));
             await db.SaveChangesAsync(cancellationToken);
             LogDone(logger, definition.Name, post.Id, before, post.Status);
             return new StepResult(step, StepOutcome.Done);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            LogFailed(logger, definition.Name, post.Id, exception);
+            LogFailed(logger, definition.Name, exception);
+            await JournalOnlyAsync(db, AgentEvent.Record(definition, StepOutcome.Failed, time, post.Id, before, detail: exception.Message), cancellationToken);
             return new StepResult(step, StepOutcome.Failed, exception.Message);
+        }
+    }
+
+    private async Task<StepResult> RunScheduledStepAsync(
+        DueStep step,
+        IServiceProvider services,
+        XAgentDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var definition = await db.Agents.AsNoTracking()
+            .SingleOrDefaultAsync(agent => agent.Id == step.AgentId && agent.Kind == step.Agent && agent.IsEnabled, cancellationToken);
+        if (definition is null)
+        {
+            return new StepResult(step, StepOutcome.NoEnabledAgent);
+        }
+
+        var agent = services.GetServices<IScheduledAgent>().FirstOrDefault(candidate => candidate.Kind == step.Agent);
+        if (agent is null)
+        {
+            return new StepResult(step, StepOutcome.NotImplemented);
+        }
+
+        var lastRun = await db.LastRunAsync(definition.Id, cancellationToken);
+        if (!AgentSchedule.IsDue(definition.RunEvery, lastRun, time.GetUtcNow()))
+        {
+            return new StepResult(step, StepOutcome.Stale);
+        }
+
+        try
+        {
+            var ideas = await agent.RunAsync(definition, cancellationToken);
+            if (ideas.Any(idea => idea.Status != PostStatus.Idea))
+            {
+                throw new InvalidOperationException($"{definition.Name} returned posts that are not new ideas.");
+            }
+
+            var detail = ideas.Count == 1 ? "1 idea" : $"{ideas.Count} ideas";
+            db.Posts.AddRange(ideas);
+            db.AgentEvents.Add(AgentEvent.Record(definition, StepOutcome.Done, time, detail: detail));
+            await db.SaveChangesAsync(cancellationToken);
+            LogScheduledDone(logger, definition.Name, detail);
+            return new StepResult(step, StepOutcome.Done);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            LogFailed(logger, definition.Name, exception);
+            await JournalOnlyAsync(db, AgentEvent.Record(definition, StepOutcome.Failed, time, detail: exception.Message), cancellationToken);
+            return new StepResult(step, StepOutcome.Failed, exception.Message);
+        }
+    }
+
+    // Drops whatever the agent changed and keeps only the record that the run happened.
+    private async Task JournalOnlyAsync(XAgentDbContext db, AgentEvent record, CancellationToken cancellationToken)
+    {
+        db.ChangeTracker.Clear();
+        db.AgentEvents.Add(record);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            LogJournalFailed(logger, record.AgentName, exception);
         }
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Agent} moved post {PostId} from {From} to {To}")]
     private static partial void LogDone(ILogger logger, string agent, Guid postId, PostStatus from, PostStatus to);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Agent} finished: {Detail}")]
+    private static partial void LogScheduledDone(ILogger logger, string agent, string detail);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Agent} finished without moving post {PostId} from {Status}; nothing saved")]
     private static partial void LogNoProgress(ILogger logger, string agent, Guid postId, PostStatus status);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "{Agent} failed on post {PostId}; nothing saved, next tick will retry")]
-    private static partial void LogFailed(ILogger logger, string agent, Guid postId, Exception exception);
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Agent} failed; its changes were dropped")]
+    private static partial void LogFailed(ILogger logger, string agent, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Could not journal the run of {Agent}")]
+    private static partial void LogJournalFailed(ILogger logger, string agent, Exception exception);
 }
