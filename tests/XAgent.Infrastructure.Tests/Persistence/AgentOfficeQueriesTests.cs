@@ -40,7 +40,7 @@ public sealed class AgentOfficeQueriesTests : IDisposable
         var failed = AgentEvent.Record(writer, StepOutcome.Failed, _time, postId, PostStatus.Idea, detail: "Claude недоступен");
         var scoutRun = AgentEvent.Record(scout, StepOutcome.Done, _time, detail: "3 ideas");
         _time.Advance(TimeSpan.FromMinutes(1));
-        var working = AgentActivity.Start(scout, null, _time);
+        var working = AgentActivity.Start(scout, null, TimeSpan.FromMinutes(16), _time);
         Save(writer, critic, scout, done, failed, scoutRun, working);
 
         var cards = await Cards();
@@ -90,6 +90,20 @@ public sealed class AgentOfficeQueriesTests : IDisposable
         Assert.Equal("чужая ошибка", cards[1].LastRun!.Detail);
     }
 
+    [Fact]
+    public async Task Expired_mark_is_not_shown_as_working()
+    {
+        var writer = Agent(AgentKind.Writer, "Автор", enabled: true);
+        Save(writer, AgentActivity.Start(writer, Guid.NewGuid(), TimeSpan.FromMinutes(16), _time));
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var card = Assert.Single(await Cards());
+
+        Assert.Equal(AgentState.Idle, card.State);
+        Assert.Null(card.WorkingSince);
+        Assert.Null(card.WorkingOnPostId);
+    }
+
     private AgentDefinition Agent(AgentKind kind, string name, bool enabled)
     {
         var agent = AgentDefinition.Create(kind, name, "промпт", TimeSpan.FromHours(1), null, _time);
@@ -104,7 +118,7 @@ public sealed class AgentOfficeQueriesTests : IDisposable
     private async Task<IReadOnlyList<AgentCard>> Cards()
     {
         using var db = NewContext();
-        return await db.AgentCardsAsync(CancellationToken.None);
+        return await db.AgentCardsAsync(_time.Now, CancellationToken.None);
     }
 
     private XAgentDbContext NewContext() =>

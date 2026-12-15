@@ -22,7 +22,13 @@ namespace XAgent.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("AgentId")
                         .HasColumnType("TEXT");
 
+                    b.Property<long>("ExpiresAt")
+                        .HasColumnType("INTEGER");
+
                     b.Property<Guid?>("PostId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("RunId")
                         .HasColumnType("TEXT");
 
                     b.Property<long>("StartedAt")

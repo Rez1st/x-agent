@@ -7,16 +7,29 @@ public class AgentStatusTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 15, 9, 0, 0, TimeSpan.Zero);
 
+    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(16);
+
     private readonly FixedTime _time = new(Now);
 
     [Fact]
     public void Running_agent_is_working_whatever_happened_before()
     {
         var agent = Agent(enabled: true);
-        var activity = AgentActivity.Start(agent, null, _time);
+        var activity = AgentActivity.Start(agent, null, Lease, _time);
 
-        Assert.Equal(AgentState.Working, AgentStatus.For(agent, activity, StepOutcome.Failed));
-        Assert.Equal(AgentState.Working, AgentStatus.For(Agent(enabled: false), activity, null));
+        Assert.Equal(AgentState.Working, AgentStatus.For(agent, activity, StepOutcome.Failed, Now));
+        Assert.Equal(AgentState.Working, AgentStatus.For(Agent(enabled: false), activity, null, Now));
+    }
+
+    [Fact]
+    public void Expired_mark_is_not_working()
+    {
+        var agent = Agent(enabled: true);
+        var activity = AgentActivity.Start(agent, null, Lease, _time);
+
+        Assert.Equal(AgentState.Working, AgentStatus.For(agent, activity, null, Now + Lease - TimeSpan.FromSeconds(1)));
+        Assert.Equal(AgentState.Idle, AgentStatus.For(agent, activity, null, Now + Lease));
+        Assert.Equal(AgentState.Error, AgentStatus.For(agent, activity, StepOutcome.Failed, Now + Lease));
     }
 
     [Theory]
@@ -24,13 +37,13 @@ public class AgentStatusTests
     [InlineData(StepOutcome.Failed)]
     public void Disabled_agent_is_disabled(StepOutcome? lastOutcome)
     {
-        Assert.Equal(AgentState.Disabled, AgentStatus.For(Agent(enabled: false), null, lastOutcome));
+        Assert.Equal(AgentState.Disabled, AgentStatus.For(Agent(enabled: false), null, lastOutcome, Now));
     }
 
     [Fact]
     public void Last_failure_means_error()
     {
-        Assert.Equal(AgentState.Error, AgentStatus.For(Agent(enabled: true), null, StepOutcome.Failed));
+        Assert.Equal(AgentState.Error, AgentStatus.For(Agent(enabled: true), null, StepOutcome.Failed, Now));
     }
 
     [Theory]
@@ -39,7 +52,7 @@ public class AgentStatusTests
     [InlineData(StepOutcome.NoProgress)]
     public void Otherwise_the_agent_sleeps(StepOutcome? lastOutcome)
     {
-        Assert.Equal(AgentState.Idle, AgentStatus.For(Agent(enabled: true), null, lastOutcome));
+        Assert.Equal(AgentState.Idle, AgentStatus.For(Agent(enabled: true), null, lastOutcome, Now));
     }
 
     [Fact]
@@ -48,11 +61,14 @@ public class AgentStatusTests
         var agent = Agent(enabled: true);
         var postId = Guid.NewGuid();
 
-        var activity = AgentActivity.Start(agent, postId, _time);
+        var activity = AgentActivity.Start(agent, postId, Lease, _time);
 
         Assert.Equal(agent.Id, activity.AgentId);
         Assert.Equal(postId, activity.PostId);
         Assert.Equal(Now, activity.StartedAt);
+        Assert.Equal(Now + Lease, activity.ExpiresAt);
+        Assert.NotEqual(Guid.Empty, activity.RunId);
+        Assert.NotEqual(activity.RunId, AgentActivity.Start(agent, postId, Lease, _time).RunId);
     }
 
     private AgentDefinition Agent(bool enabled)

@@ -26,7 +26,7 @@ public sealed record AgentCard(
 public static class AgentOfficeQueries
 {
     // Three queries whatever the number of agents: definitions, running marks, latest run of each agent.
-    public static async Task<IReadOnlyList<AgentCard>> AgentCardsAsync(this XAgentDbContext db, CancellationToken cancellationToken)
+    public static async Task<IReadOnlyList<AgentCard>> AgentCardsAsync(this XAgentDbContext db, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var agents = await db.Agents.AsNoTracking().ToListAsync(cancellationToken);
         var activities = await db.AgentActivities.AsNoTracking().ToDictionaryAsync(activity => activity.AgentId, cancellationToken);
@@ -40,14 +40,14 @@ public static class AgentOfficeQueries
             .ThenBy(agent => agent.Name, StringComparer.Ordinal)
             .Select(agent =>
             {
-                var activity = activities.GetValueOrDefault(agent.Id);
+                var activity = activities.GetValueOrDefault(agent.Id) is { } mark && mark.IsLiveAt(now) ? mark : null;
                 var last = lastRuns.GetValueOrDefault(agent.Id);
                 return new AgentCard(
                     agent.Id,
                     agent.Name,
                     agent.Kind,
                     agent.IsEnabled,
-                    AgentStatus.For(agent, activity, last?.Outcome),
+                    AgentStatus.For(agent, activity, last?.Outcome, now),
                     activity?.StartedAt,
                     activity?.PostId,
                     last is null ? null : new AgentLastRun(last.OccurredAt, last.Outcome, last.PostId, last.FromStatus, last.ToStatus, last.Detail));

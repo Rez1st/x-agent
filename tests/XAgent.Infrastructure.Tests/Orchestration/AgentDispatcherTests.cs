@@ -638,7 +638,49 @@ public sealed class AgentDispatcherTests : IDisposable
         Assert.Equal(writer.Id, activity.AgentId);
         Assert.Equal(idea.Id, activity.PostId);
         Assert.Equal(_time.Now, activity.StartedAt);
+        Assert.Equal(_time.Now + _stepTimeout + TimeSpan.FromMinutes(1), activity.ExpiresAt);
         Assert.Empty(Activities());
+    }
+
+    [Fact]
+    public async Task Expired_mark_of_a_crashed_run_is_replaced()
+    {
+        var writer = AddAgent(AgentKind.Writer, Draft);
+        var definition = AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+        Save(AgentActivity.Start(definition, Guid.NewGuid(), TimeSpan.FromMinutes(16), _time));
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        var result = await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Done, result.Outcome);
+        Assert.Equal(1, writer.Calls);
+        Assert.Empty(Activities());
+    }
+
+    [Fact]
+    public async Task Run_removes_only_its_own_mark()
+    {
+        AgentActivity? other = null;
+        AddAgent(AgentKind.Writer, (definition, post) =>
+        {
+            // Another Worker took over meanwhile, as after an expired mark.
+            using (var db = NewContext())
+            {
+                db.AgentActivities.ExecuteDelete();
+                other = AgentActivity.Start(definition, null, TimeSpan.FromMinutes(16), _time);
+                db.AgentActivities.Add(other);
+                db.SaveChanges();
+            }
+
+            Draft(definition, post);
+        });
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+
+        await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
+
+        Assert.Equal(other!.RunId, Assert.Single(Activities()).RunId);
     }
 
     [Fact]
@@ -669,7 +711,7 @@ public sealed class AgentDispatcherTests : IDisposable
         var writer = AddAgent(AgentKind.Writer, Draft);
         var definition = AddDefinition(AgentKind.Writer, "Автор", enabled: true);
         var idea = SavedIdea();
-        Save(AgentActivity.Start(definition, Guid.NewGuid(), _time));
+        Save(AgentActivity.Start(definition, Guid.NewGuid(), TimeSpan.FromMinutes(16), _time));
 
         var result = await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
 

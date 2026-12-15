@@ -62,5 +62,9 @@ public static class ServiceCollectionExtensions
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<XAgentDbContext>();
         await db.Database.MigrateAsync(cancellationToken);
+
+        // Worker and Api share the file: in WAL mode the Api's reads do not block the Worker's writes.
+        // The mode is stored in the file, so setting it once is enough.
+        await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", cancellationToken);
     }
 }

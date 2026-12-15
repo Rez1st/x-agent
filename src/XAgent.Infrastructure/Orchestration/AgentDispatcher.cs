@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -19,6 +20,10 @@ public sealed partial class AgentDispatcher(
     IOptions<AgentRunOptions> options,
     ILogger<AgentDispatcher> logger)
 {
+    private const int SqliteConstraintError = 19;
+
+    private static readonly TimeSpan MarkGrace = TimeSpan.FromMinutes(1);
+
     // The limit counts only steps where an agent actually ran: a disabled or missing agent
     // must not use up the tick and starve the steps behind it.
     public async Task<IReadOnlyList<StepResult>> RunAsync(
@@ -95,7 +100,8 @@ public sealed partial class AgentDispatcher(
             return new StepResult(step, StepOutcome.Stale);
         }
 
-        if (!await TryMarkRunningAsync(db, definition, post.Id, cancellationToken))
+        var mark = await TryMarkRunningAsync(db, definition, post.Id, cancellationToken);
+        if (mark is null)
         {
             return new StepResult(step, StepOutcome.Stale);
         }
@@ -106,7 +112,7 @@ public sealed partial class AgentDispatcher(
         }
         finally
         {
-            await ClearRunningAsync(db, definition);
+            await ClearRunningAsync(db, definition, mark);
         }
     }
 
@@ -179,7 +185,8 @@ public sealed partial class AgentDispatcher(
             return new StepResult(step, StepOutcome.Stale);
         }
 
-        if (!await TryMarkRunningAsync(db, definition, postId: null, cancellationToken))
+        var mark = await TryMarkRunningAsync(db, definition, postId: null, cancellationToken);
+        if (mark is null)
         {
             return new StepResult(step, StepOutcome.Stale);
         }
@@ -190,7 +197,7 @@ public sealed partial class AgentDispatcher(
         }
         finally
         {
-            await ClearRunningAsync(db, definition);
+            await ClearRunningAsync(db, definition, mark);
         }
     }
 
@@ -242,29 +249,41 @@ public sealed partial class AgentDispatcher(
             : exception.Message;
 
     // Saved on its own before the run, so the Api can show the agent as working while it runs.
-    private async Task<bool> TryMarkRunningAsync(XAgentDbContext db, AgentDefinition definition, Guid? postId, CancellationToken cancellationToken)
+    // The mark outlives the step timeout a little; an older one was left by a crashed or hung run and is replaced.
+    private async Task<AgentActivity?> TryMarkRunningAsync(XAgentDbContext db, AgentDefinition definition, Guid? postId, CancellationToken cancellationToken)
     {
-        var activity = AgentActivity.Start(definition, postId, time);
-        db.AgentActivities.Add(activity);
+        var now = time.GetUtcNow();
+        var expired = await db.AgentActivities
+            .Where(activity => activity.AgentId == definition.Id && activity.ExpiresAt <= now)
+            .ExecuteDeleteAsync(cancellationToken);
+        if (expired > 0)
+        {
+            LogExpiredMark(logger, definition.Name);
+        }
+
+        var mark = AgentActivity.Start(definition, postId, options.Value.StepTimeout + MarkGrace, time);
+        db.AgentActivities.Add(mark);
         try
         {
             await db.SaveChangesAsync(cancellationToken);
-            return true;
+            return mark;
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception) when (exception.InnerException is SqliteException { SqliteErrorCode: SqliteConstraintError })
         {
-            db.Entry(activity).State = EntityState.Detached;
+            db.Entry(mark).State = EntityState.Detached;
             LogBusy(logger, definition.Name);
-            return false;
+            return null;
         }
     }
 
-    // Runs whatever the outcome, even on shutdown; a mark left by a crash is cleared when the Worker starts.
-    private async Task ClearRunningAsync(XAgentDbContext db, AgentDefinition definition)
+    // Removes only this run's mark, whatever the outcome, even on shutdown.
+    private async Task ClearRunningAsync(XAgentDbContext db, AgentDefinition definition, AgentActivity mark)
     {
         try
         {
-            await db.AgentActivities.Where(activity => activity.AgentId == definition.Id).ExecuteDeleteAsync(CancellationToken.None);
+            await db.AgentActivities
+                .Where(activity => activity.AgentId == definition.Id && activity.RunId == mark.RunId)
+                .ExecuteDeleteAsync(CancellationToken.None);
         }
         catch (Exception exception)
         {
@@ -335,7 +354,10 @@ public sealed partial class AgentDispatcher(
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Agent} is already running elsewhere; step skipped")]
     private static partial void LogBusy(ILogger logger, string agent);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Could not clear the running mark of {Agent}; it is cleared when the Worker restarts")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Replaced an expired running mark of {Agent}: an earlier run crashed or hung")]
+    private static partial void LogExpiredMark(ILogger logger, string agent);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Could not clear the running mark of {Agent}; it expires on its own")]
     private static partial void LogClearFailed(ILogger logger, string agent, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Could not notify {Recipient}")]

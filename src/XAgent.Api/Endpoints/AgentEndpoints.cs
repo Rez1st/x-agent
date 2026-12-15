@@ -8,7 +8,8 @@ public static class AgentEndpoints
     public static IEndpointRouteBuilder MapAgentEndpoints(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup("/api");
-        api.MapGet("/agents", (XAgentDbContext db, CancellationToken cancellationToken) => db.AgentCardsAsync(cancellationToken))
+        api.MapGet("/agents", (XAgentDbContext db, TimeProvider time, CancellationToken cancellationToken) =>
+                db.AgentCardsAsync(time.GetUtcNow(), cancellationToken))
             .WithName("GetAgents");
         return app;
     }

@@ -22,7 +22,6 @@ public sealed partial class OrchestratorLoop(
         using var timer = new PeriodicTimer(interval, time);
         try
         {
-            await ClearLeftoverActivitiesAsync(stoppingToken);
             do
             {
                 await TickSafelyAsync(stoppingToken);
@@ -31,18 +30,6 @@ public sealed partial class OrchestratorLoop(
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-        }
-    }
-
-    // Marks of runs interrupted by a crash or kill; nothing runs yet, so every mark is stale.
-    private async Task ClearLeftoverActivitiesAsync(CancellationToken stoppingToken)
-    {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<XAgentDbContext>();
-        var cleared = await db.AgentActivities.ExecuteDeleteAsync(stoppingToken);
-        if (cleared > 0)
-        {
-            LogLeftoverActivities(logger, cleared);
         }
     }
 
@@ -103,9 +90,6 @@ public sealed partial class OrchestratorLoop(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Orchestrator started, tick every {Interval}")]
     private static partial void LogStarted(ILogger logger, TimeSpan interval);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Orchestrator: cleared {Count} running marks left by a previous run")]
-    private static partial void LogLeftoverActivities(ILogger logger, int count);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Orchestrator: {Summary}")]
     private static partial void LogPlan(ILogger logger, string summary);
