@@ -1,0 +1,207 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using XAgent.Core.Agents;
+using XAgent.Core.Posts;
+using XAgent.Infrastructure.Persistence;
+
+namespace XAgent.Infrastructure.Tests.Persistence;
+
+public sealed class StorageTests : IDisposable
+{
+    private const string Url = "https://x.com/account/status/1234567890";
+
+    // Odd tick count on purpose: the round trip must keep full precision.
+    private static readonly DateTimeOffset Start =
+        new DateTimeOffset(2026, 12, 15, 9, 0, 0, TimeSpan.Zero).AddTicks(1_234_567);
+
+    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+    private readonly ManualTime _time = new(Start);
+
+    public StorageTests()
+    {
+        _connection.Open();
+        using var db = NewContext();
+        db.Database.Migrate();
+    }
+
+    public void Dispose() => _connection.Dispose();
+
+    [Fact]
+    public void Migrations_match_the_model()
+    {
+        using var db = NewContext();
+
+        Assert.False(db.Database.HasPendingModelChanges(), "Model changed: add a migration.");
+    }
+
+    [Fact]
+    public void Post_round_trips_all_fields()
+    {
+        var post = Post.CreateIdea("ложные друзья переводчика", _time);
+        _time.Advance();
+        post.WriteDraft("текст черновика", "вопрос соберёт ответы", isPromo: true, _time);
+        post.MarkReviewed(_time);
+        post.Approve(_time);
+        _time.Advance();
+        post.MarkPublished(Url, "опубликованный текст", _time);
+        Save(post);
+
+        using var db = NewContext();
+        var loaded = db.Posts.Single(p => p.Id == post.Id);
+
+        Assert.Equal(PostStatus.Published, loaded.Status);
+        Assert.Equal(post.Topic, loaded.Topic);
+        Assert.Equal(post.DraftText, loaded.DraftText);
+        Assert.Equal(post.Hypothesis, loaded.Hypothesis);
+        Assert.True(loaded.IsPromo);
+        Assert.Equal(post.PublishedText, loaded.PublishedText);
+        Assert.Equal(new Uri(Url), loaded.PostUrl);
+        Assert.Null(loaded.RejectionReason);
+        Assert.Equal(post.CreatedAt.UtcTicks, loaded.CreatedAt.UtcTicks);
+        Assert.Equal(post.UpdatedAt.UtcTicks, loaded.UpdatedAt.UtcTicks);
+    }
+
+    [Fact]
+    public void Rejected_post_keeps_its_reason()
+    {
+        var post = Post.CreateIdea("тема", _time);
+        post.WriteDraft("текст", "гипотеза", isPromo: false, _time);
+        post.RejectByCritic("звучит как ИИ (M-001)", _time);
+        Save(post);
+
+        using var db = NewContext();
+        var loaded = db.Posts.Single(p => p.Id == post.Id);
+
+        Assert.Equal(PostStatus.RejectedByCritic, loaded.Status);
+        Assert.Equal("звучит как ИИ (M-001)", loaded.RejectionReason);
+        Assert.False(loaded.IsPromo);
+    }
+
+    [Fact]
+    public void Status_change_after_load_is_saved()
+    {
+        var post = Post.CreateIdea("тема", _time);
+        post.WriteDraft("текст", "гипотеза", isPromo: false, _time);
+        Save(post);
+
+        using (var db = NewContext())
+        {
+            var loaded = db.Posts.Single(p => p.Id == post.Id);
+            _time.Advance();
+            loaded.MarkReviewed(_time);
+            db.SaveChanges();
+        }
+
+        using var check = NewContext();
+        var reloaded = check.Posts.Single(p => p.Id == post.Id);
+        Assert.Equal(PostStatus.Reviewed, reloaded.Status);
+        Assert.Equal(_time.Now.UtcTicks, reloaded.UpdatedAt.UtcTicks);
+    }
+
+    [Fact]
+    public void Status_is_stored_as_text()
+    {
+        var post = Post.CreateIdea("тема", _time);
+        post.WriteDraft("текст", "гипотеза", isPromo: false, _time);
+        Save(post);
+
+        using var db = NewContext();
+        var raw = db.Database.SqlQueryRaw<string>("SELECT \"Status\" AS \"Value\" FROM \"Posts\"").Single();
+
+        Assert.Equal("Draft", raw);
+    }
+
+    [Fact]
+    public void Posts_can_be_filtered_by_status_and_time()
+    {
+        var first = Post.CreateIdea("первая", _time);
+        _time.Advance(TimeSpan.FromMinutes(10));
+        var second = Post.CreateIdea("вторая", _time);
+        var drafted = Post.CreateIdea("черновик", _time);
+        drafted.WriteDraft("текст", "гипотеза", isPromo: false, _time);
+        _time.Advance(TimeSpan.FromHours(2));
+        var late = Post.CreateIdea("поздняя", _time);
+        Save(first, second, drafted, late);
+
+        var cutoff = Start.AddHours(1);
+        using var db = NewContext();
+        var found = db.Posts
+            .Where(p => p.Status == PostStatus.Idea && p.CreatedAt < cutoff)
+            .OrderByDescending(p => p.CreatedAt)
+            .Select(p => p.Topic)
+            .ToList();
+
+        Assert.Equal(["вторая", "первая"], found);
+    }
+
+    [Fact]
+    public void Agent_round_trips_all_fields()
+    {
+        var scout = AgentDefinition.Create(AgentKind.Scout, "Разведчик", "темы перевода", TimeSpan.FromMinutes(30), null, _time);
+        var writer = AgentDefinition.Create(AgentKind.Writer, "Автор", "пиши коротко", TimeSpan.FromDays(7), "claude-opus-5-5", _time);
+        _time.Advance();
+        writer.Enable(_time);
+        Save(scout, writer);
+
+        using var db = NewContext();
+        var loadedScout = db.Agents.Single(a => a.Id == scout.Id);
+        var loadedWriter = db.Agents.Single(a => a.Id == writer.Id);
+
+        Assert.Equal(AgentKind.Scout, loadedScout.Kind);
+        Assert.Equal("Разведчик", loadedScout.Name);
+        Assert.Equal("темы перевода", loadedScout.Prompt);
+        Assert.Equal(TimeSpan.FromMinutes(30), loadedScout.RunEvery);
+        Assert.Null(loadedScout.Model);
+        Assert.False(loadedScout.IsEnabled);
+        Assert.Equal(scout.CreatedAt.UtcTicks, loadedScout.CreatedAt.UtcTicks);
+
+        Assert.Equal(AgentKind.Writer, loadedWriter.Kind);
+        Assert.Equal(TimeSpan.FromDays(7), loadedWriter.RunEvery);
+        Assert.Equal("claude-opus-5-5", loadedWriter.Model);
+        Assert.True(loadedWriter.IsEnabled);
+        Assert.Equal(writer.UpdatedAt.UtcTicks, loadedWriter.UpdatedAt.UtcTicks);
+    }
+
+    [Fact]
+    public void Agent_kind_is_stored_as_text()
+    {
+        Save(AgentDefinition.Create(AgentKind.Critic, "Критик", "промпт", TimeSpan.FromHours(1), null, _time));
+
+        using var db = NewContext();
+        var raw = db.Database.SqlQueryRaw<string>("SELECT \"Kind\" AS \"Value\" FROM \"Agents\"").Single();
+
+        Assert.Equal("Critic", raw);
+    }
+
+    [Fact]
+    public void Duplicate_agent_name_is_rejected()
+    {
+        Save(AgentDefinition.Create(AgentKind.Writer, "Автор", "промпт", TimeSpan.FromHours(1), null, _time));
+
+        using var db = NewContext();
+        db.Agents.Add(AgentDefinition.Create(AgentKind.Critic, "Автор", "другой промпт", TimeSpan.FromHours(2), null, _time));
+
+        Assert.Throws<DbUpdateException>(() => db.SaveChanges());
+    }
+
+    private XAgentDbContext NewContext() =>
+        new(new DbContextOptionsBuilder<XAgentDbContext>().UseSqlite(_connection).Options);
+
+    private void Save(params object[] entities)
+    {
+        using var db = NewContext();
+        db.AddRange(entities);
+        db.SaveChanges();
+    }
+
+    private sealed class ManualTime(DateTimeOffset start) : TimeProvider
+    {
+        public DateTimeOffset Now { get; private set; } = start;
+
+        public void Advance() => Advance(TimeSpan.FromMinutes(5));
+
+        public void Advance(TimeSpan by) => Now = Now.Add(by);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+}
