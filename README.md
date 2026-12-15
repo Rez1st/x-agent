@@ -3,7 +3,7 @@
 Набор агентов, которые готовят остроумные посты для X (Twitter) и иногда мягко продвигают сайт переводов.
 Агенты **никогда не публикуют сами**: черновик одобряет и публикует маркетолог, а система следит за статистикой поста и учится на результатах.
 
-Статус: эпик **E0 «Фундамент»**. Пока есть каркас решения без бизнес-логики. Где мы сейчас, смотри в [docs/epics.md](docs/epics.md).
+Статус: готовы хранилище, оркестратор и «офис агентов» (E0–E3.4); реальных агентов с Claude пока нет, они появятся с E4/E5. Где мы сейчас, смотри в [docs/epics.md](docs/epics.md).
 
 ## С чего начать
 
@@ -33,7 +33,7 @@ dotnet test XAgent.slnx
 dotnet run --project src/XAgent.Worker
 ```
 
-Запуск API (пока только `GET /health`):
+Запуск API (`GET /health` и `GET /api/agents`, см. «Фронт»):
 
 ```powershell
 dotnet run --project src/XAgent.Api
@@ -94,14 +94,10 @@ npm run dev
 Локально они хранятся в user-secrets (вне репозитория, в профиле Windows), в Azure будут в Key Vault.
 Код читает их через `IConfiguration`, так что при переезде в Azure он не меняется.
 
-Ключ Claude API задаётся каждому запускаемому проекту отдельно. Выполни команды сам в своём терминале:
+Ключ Claude API нужен только Worker: агенты работают там, Api Claude не вызывает. Выполни команду сам в своём терминале:
 
 ```powershell
 dotnet user-secrets set "Claude:ApiKey" "<твой ключ>" --project src/XAgent.Worker
-```
-
-```powershell
-dotnet user-secrets set "Claude:ApiKey" "<твой ключ>" --project src/XAgent.Api
 ```
 
 Проверить, что ключ задан (значение выведется в твой терминал, не копируй его никуда):

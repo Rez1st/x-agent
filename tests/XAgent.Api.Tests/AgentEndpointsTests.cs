@@ -49,6 +49,18 @@ public sealed class AgentEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Foreign_host_is_refused_in_development()
+    {
+        // A malicious page can point its own domain at 127.0.0.1 (DNS rebinding); only localhost is served.
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Host = "attacker.example";
+
+        var response = await client.GetAsync("/api/agents");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task Empty_office_gives_an_empty_list()
     {
         var response = await _factory.CreateClient().GetAsync("/api/agents");

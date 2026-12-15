@@ -5,7 +5,6 @@ using XAgent.Infrastructure;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddOpenApi();
-builder.Services.AddXAgentOptions(builder.Configuration);
 builder.Services.AddXAgentStorage(builder.Configuration);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -20,8 +19,12 @@ if (app.Environment.IsDevelopment())
     // Local convenience only, like the Worker; in Azure migrations are a separate deploy step.
     await app.Services.MigrateXAgentDatabaseAsync();
 }
+else
+{
+    // Locally the page reaches the Api through the Vite proxy over http; a redirect would break it.
+    app.UseHttpsRedirection();
+}
 
-app.UseHttpsRedirection();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }))
     .WithName("Health");
