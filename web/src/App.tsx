@@ -1,4 +1,4 @@
-import { Office } from './agents/Office.tsx'
+import { Office } from './office/Office.tsx'
 
 function App() {
   return (

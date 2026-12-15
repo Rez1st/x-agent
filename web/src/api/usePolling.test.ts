@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { agent } from './testData.ts'
-import { useAgents } from './useAgents.ts'
+import { useAgents } from '../agents/useAgents.ts'
+import { agent } from '../agents/testData.ts'
 
 interface Call {
   signal: AbortSignal
@@ -76,14 +76,14 @@ test('failure keeps the last agents and their time, recovery clears the warning'
   await answer(1, '', 500)
 
   expect(result.current.failed).toBe(true)
-  expect(result.current.agents).toEqual([agent()])
+  expect(result.current.data).toEqual([agent()])
   expect(result.current.receivedAt).toBe(receivedAt)
 
   await wait(5_000)
   await answer(2, [])
 
   expect(result.current.failed).toBe(false)
-  expect(result.current.agents).toEqual([])
+  expect(result.current.data).toEqual([])
 })
 
 test.each([{ agents: [] }, [{ id: 1 }], null])('answer %j is not a list of agents', async (body) => {
@@ -92,7 +92,7 @@ test.each([{ agents: [] }, [{ id: 1 }], null])('answer %j is not a list of agent
   await answer(0, body)
 
   expect(result.current.failed).toBe(true)
-  expect(result.current.agents).toBeNull()
+  expect(result.current.data).toBeNull()
 })
 
 test('leaving the page cancels the request and stops polling', async () => {
