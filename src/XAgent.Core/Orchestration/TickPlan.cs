@@ -3,7 +3,8 @@ using XAgent.Core.Posts;
 
 namespace XAgent.Core.Orchestration;
 
-public sealed record DueStep(Guid PostId, AgentKind Agent);
+// A post step has PostId; a scheduled step has AgentId of the definition that is due.
+public sealed record DueStep(Guid? PostId, AgentKind Agent, Guid? AgentId = null);
 
 public sealed record TickPlan(IReadOnlyList<DueStep> Due, int WaitingForMarketer, int Scheduled)
 {
