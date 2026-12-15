@@ -566,6 +566,32 @@ public sealed class AgentDispatcherTests : IDisposable
         Assert.Equal([ScoutStep(definition)], afterPause);
     }
 
+    [Fact]
+    public async Task Agent_whose_post_changed_meanwhile_saves_nothing()
+    {
+        AddAgent(AgentKind.Critic, (_, post) =>
+        {
+            using (var other = NewContext())
+            {
+                other.Posts.Single(candidate => candidate.Id == post.Id).RejectByCritic("другой воркер успел первым", _time);
+                other.SaveChanges();
+            }
+
+            post.MarkReviewed(_time);
+        });
+        AddDefinition(AgentKind.Critic, "Критик", enabled: true);
+        var draft = SavedDraft();
+
+        var result = await Dispatcher().RunStepAsync(new DueStep(draft.Id, AgentKind.Critic), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Stale, result.Outcome);
+        var saved = Load(draft.Id);
+        Assert.Equal(PostStatus.RejectedByCritic, saved.Status);
+        Assert.Equal("другой воркер успел первым", saved.RejectionReason);
+        Assert.Empty(Events());
+        Assert.Empty(_notifier.Sent);
+    }
+
     private static DueStep ScoutStep(AgentDefinition definition) => new(null, AgentKind.Scout, definition.Id);
 
     private async Task<IReadOnlyList<DueStep>> DueScheduled()

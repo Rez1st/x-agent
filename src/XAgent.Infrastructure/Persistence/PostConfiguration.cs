@@ -13,5 +13,9 @@ public sealed class PostConfiguration : IEntityTypeConfiguration<Post>
         builder.Property(post => post.Id).ValueGeneratedNever();
         builder.Property(post => post.Status).HasConversion<string>().HasMaxLength(32);
         builder.HasIndex(post => post.Status);
+
+        // Hidden from the domain: XAgentDbContext bumps it on every save, and a save
+        // based on an older version fails instead of overwriting someone else's change.
+        builder.Property<int>(XAgentDbContext.PostVersion).IsConcurrencyToken();
     }
 }

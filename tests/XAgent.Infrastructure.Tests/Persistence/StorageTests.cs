@@ -253,6 +253,54 @@ public sealed class StorageTests : IDisposable
         Assert.Equal(["новая", "сдвинута", "старая"], order);
     }
 
+    [Fact]
+    public void Post_version_grows_with_each_saved_change()
+    {
+        var post = Post.CreateIdea("тема", _time);
+        Save(post);
+        var afterInsert = VersionOf(post.Id);
+
+        using (var db = NewContext())
+        {
+            db.Posts.Single(candidate => candidate.Id == post.Id).WriteDraft("текст", "гипотеза", isPromo: false, _time);
+            db.SaveChanges();
+        }
+
+        using (var db = NewContext())
+        {
+            db.Posts.Single(candidate => candidate.Id == post.Id).MarkReviewed(_time);
+            db.SaveChanges();
+        }
+
+        Assert.Equal(0, afterInsert);
+        Assert.Equal(2, VersionOf(post.Id));
+    }
+
+    [Fact]
+    public void Second_writer_of_the_same_post_gets_a_conflict()
+    {
+        var post = Post.CreateIdea("тема", _time);
+        Save(post);
+        using var first = NewContext();
+        using var second = NewContext();
+        var firstCopy = first.Posts.Single(candidate => candidate.Id == post.Id);
+        var secondCopy = second.Posts.Single(candidate => candidate.Id == post.Id);
+
+        firstCopy.WriteDraft("первый", "гипотеза", isPromo: false, _time);
+        first.SaveChanges();
+        secondCopy.WriteDraft("второй", "гипотеза", isPromo: false, _time);
+
+        Assert.Throws<DbUpdateConcurrencyException>(() => second.SaveChanges());
+        using var read = NewContext();
+        Assert.Equal("первый", read.Posts.AsNoTracking().Single(candidate => candidate.Id == post.Id).DraftText);
+    }
+
+    private int VersionOf(Guid postId)
+    {
+        using var db = NewContext();
+        return db.Posts.Where(post => post.Id == postId).Select(post => EF.Property<int>(post, XAgentDbContext.PostVersion)).Single();
+    }
+
     private XAgentDbContext NewContext() =>
         new(new DbContextOptionsBuilder<XAgentDbContext>().UseSqlite(_connection).Options);
 

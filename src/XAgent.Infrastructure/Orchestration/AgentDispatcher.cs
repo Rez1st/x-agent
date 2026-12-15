@@ -97,6 +97,12 @@ public sealed partial class AgentDispatcher(
             await NotifyAsync(record, previousOutcome: null, cancellationToken);
             return new StepResult(step, StepOutcome.Done);
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Someone else (another Worker, the marketer) moved the post first; their change wins.
+            LogConflict(logger, definition.Name, post.Id);
+            return new StepResult(step, StepOutcome.Stale);
+        }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             LogFailed(logger, definition.Name, exception);
@@ -205,6 +211,9 @@ public sealed partial class AgentDispatcher(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Agent} finished without moving post {PostId} from {Status}; nothing saved")]
     private static partial void LogNoProgress(ILogger logger, string agent, Guid postId, PostStatus status);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Agent} lost the race for post {PostId}: it changed meanwhile, nothing saved")]
+    private static partial void LogConflict(ILogger logger, string agent, Guid postId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Agent} failed; its changes were dropped")]
     private static partial void LogFailed(ILogger logger, string agent, Exception exception);
