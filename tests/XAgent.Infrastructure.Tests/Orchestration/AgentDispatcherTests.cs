@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using XAgent.Core.Agents;
 using XAgent.Core.Events;
+using XAgent.Core.Notifications;
 using XAgent.Core.Orchestration;
 using XAgent.Core.Posts;
 using XAgent.Infrastructure.Orchestration;
@@ -18,6 +19,7 @@ public sealed class AgentDispatcherTests : IDisposable
     private readonly ManualTime _time = new(new DateTimeOffset(2026, 12, 15, 9, 0, 0, TimeSpan.Zero));
     private readonly List<IPostAgent> _agents = [];
     private readonly List<IScheduledAgent> _scheduled = [];
+    private readonly FakeNotifier _notifier = new();
 
     public AgentDispatcherTests()
     {
@@ -379,6 +381,113 @@ public sealed class AgentDispatcherTests : IDisposable
         Assert.Equal([ScoutStep(enabled)], await DueScheduled());
     }
 
+    [Fact]
+    public async Task Reviewed_draft_notifies_the_marketer_after_it_is_saved()
+    {
+        AddAgent(AgentKind.Critic, (_, post) => post.MarkReviewed(_time));
+        AddDefinition(AgentKind.Critic, "Критик", enabled: true);
+        var draft = SavedDraft();
+        var journaledBeforeNotify = -1;
+        _notifier.OnNotify = () => journaledBeforeNotify = Events().Count;
+
+        var result = await Dispatcher().RunStepAsync(new DueStep(draft.Id, AgentKind.Critic), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Done, result.Outcome);
+        var notification = Assert.Single(_notifier.Sent);
+        Assert.Equal(Recipient.Marketer, notification.Recipient);
+        Assert.Equal(draft.Id, notification.PostId);
+        Assert.Equal(1, journaledBeforeNotify);
+    }
+
+    [Fact]
+    public async Task Draft_written_notifies_nobody()
+    {
+        AddAgent(AgentKind.Writer, Draft);
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+
+        await Dispatcher().RunStepAsync(new DueStep(idea.Id, AgentKind.Writer), CancellationToken.None);
+
+        Assert.Empty(_notifier.Sent);
+    }
+
+    [Fact]
+    public async Task Only_the_first_failure_in_a_row_notifies_the_developer()
+    {
+        var fail = true;
+        AddAgent(AgentKind.Writer, (_, _) =>
+        {
+            if (fail)
+            {
+                throw new InvalidOperationException("Claude недоступен");
+            }
+        });
+        AddDefinition(AgentKind.Writer, "Автор", enabled: true);
+        var idea = SavedIdea();
+        var step = new DueStep(idea.Id, AgentKind.Writer);
+
+        await Dispatcher().RunStepAsync(step, CancellationToken.None);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        await Dispatcher().RunStepAsync(step, CancellationToken.None);
+        var afterRepeat = _notifier.Sent.Count;
+        _time.Advance(TimeSpan.FromMinutes(1));
+        fail = false;
+        await Dispatcher().RunStepAsync(step, CancellationToken.None);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        fail = true;
+        await Dispatcher().RunStepAsync(step, CancellationToken.None);
+
+        Assert.Equal(1, afterRepeat);
+        Assert.Equal(2, _notifier.Sent.Count);
+        Assert.All(_notifier.Sent, notification =>
+        {
+            Assert.Equal(Recipient.Developer, notification.Recipient);
+            Assert.Equal($"Writer «Автор» упал на посте {idea.Id}: Claude недоступен", notification.Text);
+        });
+    }
+
+    [Fact]
+    public async Task Broken_notifier_does_not_undo_the_step()
+    {
+        AddAgent(AgentKind.Critic, (_, post) => post.MarkReviewed(_time));
+        AddDefinition(AgentKind.Critic, "Критик", enabled: true);
+        var draft = SavedDraft();
+        _notifier.OnNotify = () => throw new HttpRequestException("канал недоступен");
+
+        var result = await Dispatcher().RunStepAsync(new DueStep(draft.Id, AgentKind.Critic), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.Done, result.Outcome);
+        Assert.Equal(PostStatus.Reviewed, Load(draft.Id).Status);
+        Assert.Equal(StepOutcome.Done, Assert.Single(Events()).Outcome);
+    }
+
+    [Fact]
+    public async Task Skips_notify_nobody()
+    {
+        AddAgent(AgentKind.Critic, (_, post) => post.MarkReviewed(_time));
+        AddDefinition(AgentKind.Critic, "Критик", enabled: false);
+        var draft = SavedDraft();
+
+        var result = await Dispatcher().RunStepAsync(new DueStep(draft.Id, AgentKind.Critic), CancellationToken.None);
+
+        Assert.Equal(StepOutcome.NoEnabledAgent, result.Outcome);
+        Assert.Empty(_notifier.Sent);
+    }
+
+    [Fact]
+    public async Task Failed_scout_notifies_the_developer()
+    {
+        AddScout((_, _) => throw new HttpRequestException("RSS недоступен"));
+        var definition = AddDefinition(AgentKind.Scout, "Разведчик", enabled: true);
+
+        await Dispatcher().RunStepAsync(ScoutStep(definition), CancellationToken.None);
+
+        var notification = Assert.Single(_notifier.Sent);
+        Assert.Equal(Recipient.Developer, notification.Recipient);
+        Assert.Null(notification.PostId);
+        Assert.Equal("Scout «Разведчик» упал: RSS недоступен", notification.Text);
+    }
+
     private static DueStep ScoutStep(AgentDefinition definition) => new(null, AgentKind.Scout, definition.Id);
 
     private async Task<IReadOnlyList<DueStep>> DueScheduled()
@@ -435,11 +544,20 @@ public sealed class AgentDispatcherTests : IDisposable
         return idea;
     }
 
+    private Post SavedDraft()
+    {
+        var draft = Post.CreateIdea("тема", _time);
+        draft.WriteDraft("черновик", "гипотеза", isPromo: false, _time);
+        Save(draft);
+        return draft;
+    }
+
     private AgentDispatcher Dispatcher()
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<TimeProvider>(_time);
+        services.AddSingleton<INotifier>(_notifier);
         services.AddDbContext<XAgentDbContext>(options => options.UseSqlite(_connection));
         foreach (var agent in _agents)
         {
@@ -495,6 +613,20 @@ public sealed class AgentDispatcherTests : IDisposable
         {
             Calls++;
             return Task.FromResult(run(definition, time));
+        }
+    }
+
+    private sealed class FakeNotifier : INotifier
+    {
+        public List<Notification> Sent { get; } = [];
+
+        public Action? OnNotify { get; set; }
+
+        public Task NotifyAsync(Notification notification, CancellationToken cancellationToken)
+        {
+            OnNotify?.Invoke();
+            Sent.Add(notification);
+            return Task.CompletedTask;
         }
     }
 

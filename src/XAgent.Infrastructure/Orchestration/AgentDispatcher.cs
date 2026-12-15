@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using XAgent.Core.Agents;
 using XAgent.Core.Events;
+using XAgent.Core.Notifications;
 using XAgent.Core.Orchestration;
 using XAgent.Core.Posts;
 using XAgent.Infrastructure.Persistence;
@@ -12,6 +13,7 @@ namespace XAgent.Infrastructure.Orchestration;
 public sealed partial class AgentDispatcher(
     IServiceScopeFactory scopes,
     TimeProvider time,
+    INotifier notifier,
     ILogger<AgentDispatcher> logger)
 {
     public async Task<IReadOnlyList<StepResult>> RunAsync(
@@ -88,9 +90,11 @@ public sealed partial class AgentDispatcher(
                 return new StepResult(step, StepOutcome.NoProgress);
             }
 
-            db.AgentEvents.Add(AgentEvent.Record(definition, StepOutcome.Done, time, post.Id, before, post.Status));
+            var record = AgentEvent.Record(definition, StepOutcome.Done, time, post.Id, before, post.Status);
+            db.AgentEvents.Add(record);
             await db.SaveChangesAsync(cancellationToken);
             LogDone(logger, definition.Name, post.Id, before, post.Status);
+            await NotifyAsync(record, previousOutcome: null, cancellationToken);
             return new StepResult(step, StepOutcome.Done);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -136,9 +140,11 @@ public sealed partial class AgentDispatcher(
 
             var detail = ideas.Count == 1 ? "1 idea" : $"{ideas.Count} ideas";
             db.Posts.AddRange(ideas);
-            db.AgentEvents.Add(AgentEvent.Record(definition, StepOutcome.Done, time, detail: detail));
+            var record = AgentEvent.Record(definition, StepOutcome.Done, time, detail: detail);
+            db.AgentEvents.Add(record);
             await db.SaveChangesAsync(cancellationToken);
             LogScheduledDone(logger, definition.Name, detail);
+            await NotifyAsync(record, previousOutcome: null, cancellationToken);
             return new StepResult(step, StepOutcome.Done);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -149,18 +155,45 @@ public sealed partial class AgentDispatcher(
         }
     }
 
-    // Drops whatever the agent changed and keeps only the record that the run happened.
+    // Drops whatever the agent changed, keeps only the record that the run happened,
+    // and notifies only once that record is saved.
     private async Task JournalOnlyAsync(XAgentDbContext db, AgentEvent record, CancellationToken cancellationToken)
     {
         db.ChangeTracker.Clear();
-        db.AgentEvents.Add(record);
+        StepOutcome? previousOutcome;
         try
         {
+            previousOutcome = record.Outcome == StepOutcome.Failed
+                ? await db.LastOutcomeAsync(record.AgentId, record.PostId, cancellationToken)
+                : null;
+            db.AgentEvents.Add(record);
             await db.SaveChangesAsync(cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             LogJournalFailed(logger, record.AgentName, exception);
+            return;
+        }
+
+        await NotifyAsync(record, previousOutcome, cancellationToken);
+    }
+
+    // A broken channel must not undo a saved step: the failure goes to the log.
+    private async Task NotifyAsync(AgentEvent record, StepOutcome? previousOutcome, CancellationToken cancellationToken)
+    {
+        var notification = NotificationRules.For(record, previousOutcome);
+        if (notification is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await notifier.NotifyAsync(notification, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            LogNotifyFailed(logger, notification.Recipient, exception);
         }
     }
 
@@ -178,4 +211,7 @@ public sealed partial class AgentDispatcher(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Could not journal the run of {Agent}")]
     private static partial void LogJournalFailed(ILogger logger, string agent, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Could not notify {Recipient}")]
+    private static partial void LogNotifyFailed(ILogger logger, Recipient recipient, Exception exception);
 }

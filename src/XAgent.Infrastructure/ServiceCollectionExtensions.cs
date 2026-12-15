@@ -3,6 +3,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using XAgent.Core.Notifications;
+using XAgent.Infrastructure.Notifications;
 using XAgent.Infrastructure.Options;
 using XAgent.Infrastructure.Orchestration;
 using XAgent.Infrastructure.Persistence;
@@ -45,6 +47,7 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddXAgentOrchestration(this IServiceCollection services)
     {
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<INotifier, LogNotifier>();
         services.AddSingleton<AgentDispatcher>();
         return services;
     }
